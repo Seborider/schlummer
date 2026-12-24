@@ -5,6 +5,10 @@
 #   schlummer backup    SQLite snapshot + CSV export to /var/lib/schlummer/backups (keeps 14)
 #   schlummer restore <file.db>
 set -euo pipefail
+# pct exec passes the host's environment through: use our own PATH and a locale Debian always has.
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export LANG=C.UTF-8 LC_ALL=C.UTF-8
+unset LANGUAGE
 
 REPO="${SCHLUMMER_REPO:-Seborider/schlummer}"
 BRANCH="${SCHLUMMER_BRANCH:-main}"
@@ -25,7 +29,9 @@ install_node() {
   [ -n "$file" ] || die "Node.js 24 nicht gefunden"
   msg "Installiere ${file%.tar.xz}"
   curl -fsSL "https://nodejs.org/dist/latest-v24.x/${file}" | tar -xJ -C /usr/local --strip-components=1
-  ok "Node $(node -v)"
+  hash -r
+  /usr/local/bin/node -v >/dev/null 2>&1 || die "Node.js wurde nicht korrekt installiert (/usr/local/bin/node fehlt)"
+  ok "Node $(/usr/local/bin/node -v)"
 }
 
 # Download the source of $BRANCH into $1 and build it there.

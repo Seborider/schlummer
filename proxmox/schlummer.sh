@@ -64,7 +64,7 @@ lxc.cgroup2.devices.allow: c 10:200 rwm
 lxc.mount.entry: /dev/net/tun dev/net/tun none bind,create=file
 EOF
 pct start "$CTID"
-for i in $(seq 1 60); do pct exec "$CTID" -- getent hosts deb.debian.org >/dev/null 2>&1 && break; [ "$i" = 60 ] && die "Container hat kein Netz"; sleep 1; done
+for i in $(seq 1 60); do pct exec "$CTID" -- env LANG=C.UTF-8 getent hosts deb.debian.org >/dev/null 2>&1 && break; [ "$i" = 60 ] && die "Container hat kein Netz"; sleep 1; done
 ok "CT $CTID läuft"
 
 # --- install inside ---
@@ -72,7 +72,7 @@ TMP=$(mktemp)
 curl -fsSL "https://raw.githubusercontent.com/${REPO}/${BRANCH}/proxmox/schlummer-ct.sh" -o "$TMP"
 pct push "$CTID" "$TMP" /usr/local/bin/schlummer --perms 755
 rm -f "$TMP"
-pct exec "$CTID" -- env SCHLUMMER_REPO="$REPO" SCHLUMMER_BRANCH="$BRANCH" TS_AUTHKEY="$TS_AUTHKEY" /usr/local/bin/schlummer install
+pct exec "$CTID" -- env LANG=C.UTF-8 LC_ALL=C.UTF-8 SCHLUMMER_REPO="$REPO" SCHLUMMER_BRANCH="$BRANCH" TS_AUTHKEY="$TS_AUTHKEY" /usr/local/bin/schlummer install
 
 echo
 ok "$APP ist installiert."
