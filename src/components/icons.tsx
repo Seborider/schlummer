@@ -40,6 +40,9 @@ export const NapMoon = ({ size = 22 }: { size?: number }) => (
   </svg>
 )
 
+export const Chevron = ({ dir }: { dir: 1 | -1 }) => <I><path d={dir < 0 ? 'M14.5 6 8.5 12l6 6' : 'M9.5 6l6 6-6 6'} /></I>
+export const Trash = () => <I size={22}><path d="M5 7h14M10 7V5h4v2M7 7l.8 12a1 1 0 0 0 1 1h6.4a1 1 0 0 0 1-1L17 7M10.5 11v5.5M13.5 11v5.5" /></I>
+
 /** Small open eye (night waking). */
 export const Eye = ({ size = 22 }: { size?: number }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">

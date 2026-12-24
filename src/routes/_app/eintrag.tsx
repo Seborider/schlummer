@@ -1,28 +1,39 @@
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
 import { useState } from 'react'
-import { useAction } from '../../components/useAction.ts'
+import { restoreInput, useAction } from '../../components/useAction.ts'
 import { deleteEntryFn, getEntry, saveEntryFn } from '../../fns.ts'
 import type { Category } from '../../lib/csv.ts'
 import { CATEGORY_LABEL, fromInput, nowTs, toInput } from '../../lib/time.ts'
 
-type Search = { id?: number }
+/** Prefill from a tap on the ring: kategorie, start/end as datetime-local, zurueck = day to return to. */
+const PICKABLE: Category[] = ['NAP', 'BED_TIME', 'WOKE_UP', 'NIGHT_WAKING']
+
+type Search = { id?: number; kategorie?: Category; start?: string; end?: string; zurueck?: string }
+const INPUT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/
 
 export const Route = createFileRoute('/_app/eintrag')({
-  validateSearch: (s: Record<string, unknown>): Search => (Number.isInteger(Number(s.id)) && s.id ? { id: Number(s.id) } : {}),
-  loaderDeps: ({ search }) => search,
+  validateSearch: (s: Record<string, unknown>): Search => {
+    const r: Search = {}
+    if (Number.isInteger(Number(s.id)) && s.id) r.id = Number(s.id)
+    if (PICKABLE.includes(s.kategorie as Category)) r.kategorie = s.kategorie as Category
+    if (typeof s.start === 'string' && INPUT.test(s.start)) r.start = s.start
+    if (typeof s.end === 'string' && INPUT.test(s.end)) r.end = s.end
+    if (typeof s.zurueck === 'string' && /^(heute|\d{4}-\d{2}-\d{2})$/.test(s.zurueck)) r.zurueck = s.zurueck
+    return r
+  },
+  loaderDeps: ({ search }) => ({ id: search.id }),
   loader: ({ deps }) => (deps.id ? getEntry({ data: { id: deps.id } }) : null),
   component: EntryForm,
 })
 
-const PICKABLE: Category[] = ['NAP', 'BED_TIME', 'WOKE_UP', 'NIGHT_WAKING']
-
 function EntryForm() {
   const entry = Route.useLoaderData()
+  const pre = Route.useSearch()
   const nav = useNavigate()
   const { run, error, busy } = useAction()
-  const [category, setCategory] = useState<Category>((entry?.category as Category) ?? 'NAP')
-  const [start, setStart] = useState(toInput(entry?.start ?? nowTs()))
-  const [end, setEnd] = useState(entry?.end && entry.end !== entry.start ? toInput(entry.end) : '')
+  const [category, setCategory] = useState<Category>((entry?.category as Category) ?? pre.kategorie ?? 'NAP')
+  const [start, setStart] = useState(entry ? toInput(entry.start) : pre.start ?? toInput(nowTs()))
+  const [end, setEnd] = useState(entry ? (entry.end && entry.end !== entry.start ? toInput(entry.end) : '') : pre.end ?? '')
   const [fields, setFields] = useState({
     numberOfPauses: entry?.numberOfPauses ?? '',
     pausedMinutes: entry?.pausedMinutes ?? '',
@@ -31,7 +42,8 @@ function EntryForm() {
   })
   const [confirmDelete, setConfirmDelete] = useState(false)
   const choices = entry?.category === 'NURSING' ? [...PICKABLE, 'NURSING' as Category] : PICKABLE
-  const back = () => nav({ to: entry ? '/verlauf' : '/' })
+  const back = () =>
+    pre.zurueck ? nav({ to: '/', search: pre.zurueck === 'heute' ? {} : { tag: pre.zurueck } }) : nav({ to: entry ? '/verlauf' : '/' })
 
   function save(e: React.FormEvent) {
     e.preventDefault()
@@ -41,7 +53,7 @@ function EntryForm() {
     const f: Record<string, string> = {}
     if (category === 'NAP') { f.numberOfPauses = fields.numberOfPauses; f.pausedMinutes = fields.pausedMinutes }
     if (category === 'NURSING') { f.breastLeftSeconds = fields.breastLeftSeconds; f.breastRightSeconds = fields.breastRightSeconds }
-    run(() => saveEntryFn({ data: { id: entry?.id, category, start: startTs, end: endTs, fields: f } }), back)
+    run(() => saveEntryFn({ data: { id: entry?.id, category, start: startTs, end: endTs, fields: f } }), back, { text: 'Gespeichert' })
   }
 
   const endLabel = category === 'BED_TIME' ? 'Eingeschlafen um (optional)' : category === 'NAP' || category === 'NIGHT_WAKING' ? 'Ende (leer lassen, solange es läuft)' : 'Ende'
@@ -71,15 +83,19 @@ function EntryForm() {
       {category === 'NAP' && <div className="row2">{fieldInput('numberOfPauses', 'Unterbrechungen')}{fieldInput('pausedMinutes', 'Davon wach (Min.)')}</div>}
       {category === 'NURSING' && <div className="row2">{fieldInput('breastLeftSeconds', 'Links (Sek.)')}{fieldInput('breastRightSeconds', 'Rechts (Sek.)')}</div>}
       {error && <p className="error" role="alert">{error}</p>}
-      <div className="actions" style={{ marginTop: '1.75rem' }}>
+      <div className="actions" style={{ marginTop: 32 }}>
         <button disabled={busy}>Speichern</button>
         <button type="button" className="quiet" onClick={back}>Abbrechen</button>
       </div>
       {entry && (
-        <div className="actions" style={{ marginTop: '2.5rem' }}>
-          {confirmDelete
-            ? <button type="button" className="danger" disabled={busy} onClick={() => run(() => deleteEntryFn({ data: { id: entry.id } }), back)}>Endgültig löschen</button>
-            : <button type="button" className="quiet" onClick={() => setConfirmDelete(true)}>Eintrag löschen</button>}
+        <div className="actions" style={{ marginTop: 40 }}>
+          {confirmDelete ? (
+            <>
+              <button type="button" className="danger" disabled={busy} onClick={() => run(() => deleteEntryFn({ data: { id: entry.id } }), back,
+                { text: 'Gelöscht', undo: () => saveEntryFn({ data: restoreInput(entry) }) })}>Endgültig löschen</button>
+              <button type="button" className="quiet" onClick={() => setConfirmDelete(false)}>Behalten</button>
+            </>
+          ) : <button type="button" className="danger" onClick={() => setConfirmDelete(true)}>Eintrag löschen</button>}
         </div>
       )}
     </form>

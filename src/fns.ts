@@ -66,19 +66,31 @@ export const login = createServerFn({ method: 'POST' })
 export const logout = createServerFn({ method: 'POST' }).handler(() => clearSessionCookie())
 
 // --- today ---
-export const getHome = createServerFn({ method: 'GET' }).handler(() => {
-  const u = requireUser()
-  const db = getDb()
-  const now = Date.now()
-  const child = db.prepare('SELECT id, name FROM children WHERE id = ?').get(u.child_id) as { id: number; name: string }
-  return {
-    now,
-    child: { ...child },
-    running: runningEntry(db, u.child_id),
-    recent: entriesBetween(db, u.child_id, now - 36 * 3600_000, now + 1),
-    prediction: predictionFor(db, u.child_id, now),
-  }
-})
+export const getHome = createServerFn({ method: 'GET' })
+  .validator((d: unknown): { tag?: string } => {
+    const tag = obj(d).tag
+    if (tag === undefined) return {}
+    if (typeof tag !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(tag) || Number.isNaN(Date.parse(tag))) throw new Error('Ungültiges Datum')
+    // The device decides what "today" is; +1 day covers every timezone ahead of the server.
+    if (Date.parse(tag) > Date.now() + DAY) throw new Error('Dieser Tag liegt in der Zukunft')
+    return { tag }
+  })
+  .handler(({ data }) => {
+    const u = requireUser()
+    const db = getDb()
+    const now = Date.now()
+    // A past day: its wall-clock date in any timezone, plus the night after it (until the next wake-up).
+    const from = data.tag ? Date.parse(data.tag) - 14 * 3600_000 : now - 36 * 3600_000
+    const to = data.tag ? Math.min(now + 1, Date.parse(data.tag) + 2 * DAY + 14 * 3600_000) : now + 1
+    const child = db.prepare('SELECT id, name FROM children WHERE id = ?').get(u.child_id) as { id: number; name: string }
+    return {
+      now,
+      child: { ...child },
+      running: runningEntry(db, u.child_id),
+      recent: entriesBetween(db, u.child_id, from, to),
+      prediction: predictionFor(db, u.child_id, now),
+    }
+  })
 
 export const startTimer = createServerFn({ method: 'POST' })
   .validator((d: unknown) => ({ category: cat(obj(d).category, ['NAP', 'NIGHT_WAKING']), at: ts(obj(d).at) }))

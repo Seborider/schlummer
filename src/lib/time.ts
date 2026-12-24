@@ -2,7 +2,23 @@
 import { formatLocal, offsetOf } from './csv.ts'
 
 const deviceOffset = (at = Date.now()) => -new Date(at).getTimezoneOffset()
-export const nowTs = () => formatLocal(Date.now(), deviceOffset())
+/** Stored-format timestamp for a moment, with the device offset at that moment. */
+export const localTs = (ms: number) => formatLocal(ms, deviceOffset(ms))
+export const nowTs = () => localTs(Date.now())
+/** YYYY-MM-DD on this device. */
+export const localDate = (ms = Date.now()) => localTs(ms).slice(0, 10)
+/** Calendar arithmetic on YYYY-MM-DD, independent of the timezone. */
+export function addDays(date: string, n: number): string {
+  const d = new Date(`${date}T12:00:00Z`)
+  d.setUTCDate(d.getUTCDate() + n)
+  return d.toISOString().slice(0, 10)
+}
+/** "Heute", "Gestern", otherwise "Mo., 22.12.". */
+export function shortDay(date: string, today = localDate()): string {
+  if (date === today) return 'Heute'
+  if (date === addDays(today, -1)) return 'Gestern'
+  return new Date(`${date}T12:00:00`).toLocaleDateString('de-DE', { weekday: 'short', day: '2-digit', month: '2-digit' })
+}
 
 /** HH:MM on this device. */
 export const clock = (ms: number) => new Date(ms).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })

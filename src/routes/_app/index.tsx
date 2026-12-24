@@ -1,48 +1,98 @@
-import { createFileRoute, useRouter } from '@tanstack/react-router'
-import { useEffect, useState } from 'react'
+import { createFileRoute, useNavigate, useRouter } from '@tanstack/react-router'
+import { useEffect, useRef, useState } from 'react'
 import { DayArc } from '../../components/DayArc.tsx'
+import { Chevron } from '../../components/icons.tsx'
 import { useAction } from '../../components/useAction.ts'
 import { getHome, logEvent, startTimer, stopTimer } from '../../fns.ts'
-import { clock, dur, nowTs, wall } from '../../lib/time.ts'
+import type { Category } from '../../lib/csv.ts'
+import { addDays, clock, dur, localDate, localTs, nowTs, shortDay, toInput, wall } from '../../lib/time.ts'
+
+type Search = { tag?: string }
 
 export const Route = createFileRoute('/_app/')({
   // Clock times depend on the device's timezone: render the component in the browser only.
   ssr: 'data-only',
-  loader: () => getHome(),
+  // A date that has not begun anywhere yet is dropped here; the client also redirects its own "today" (below).
+  validateSearch: (s: Record<string, unknown>): Search =>
+    typeof s.tag === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s.tag) && Date.parse(s.tag) <= Date.now() ? { tag: s.tag } : { tag: undefined },
+  loaderDeps: ({ search }) => search,
+  loader: ({ deps }) => getHome({ data: deps }),
+  pendingComponent: Loading,
   component: Home,
 })
 
-function useLiveData() {
+const HOUR = 3600_000
+
+function useLiveData(live: boolean) {
   const router = useRouter()
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
+    if (!live) return
     const tick = setInterval(() => setNow(Date.now()), 10_000)
     const poll = setInterval(() => router.invalidate(), 30_000) // the other parent may have logged something
     const onVisible = () => { if (document.visibilityState === 'visible') { setNow(Date.now()); router.invalidate() } }
     document.addEventListener('visibilitychange', onVisible)
     return () => { clearInterval(tick); clearInterval(poll); document.removeEventListener('visibilitychange', onVisible) }
-  }, [router])
+  }, [router, live])
   return now
+}
+
+/** Same frame as Home, so nothing jumps when the data arrives. */
+function Loading() {
+  return (
+    <>
+      <div className="daynav" aria-hidden="true" />
+      <div className="arc-wrap">
+        <svg viewBox="0 0 300 300" aria-hidden="true"><path d="M70.80 229.20A112 112 0 1 1 229.20 229.20" stroke="var(--ring)" strokeWidth="30" strokeLinecap="round" fill="none" /></svg>
+        <div className="arc-center"><div className="lead">Wird geladen …</div></div>
+      </div>
+    </>
+  )
 }
 
 function Home() {
   const { child, running, recent, prediction: p } = Route.useLoaderData()
-  const now = useLiveData()
+  const { tag } = Route.useSearch()
+  const nav = useNavigate()
+  const today = localDate()
+  const isToday = !tag || tag >= today
+  const now = useLiveData(isToday)
   const { run, error, busy } = useAction()
+  const [offer, setOffer] = useState<number | null>(null)
+  useEffect(() => setOffer(null), [tag])
 
-  const wake = recent.findLast((e) => e.category === 'WOKE_UP')
-  const bed = wake && recent.find((e) => e.category === 'BED_TIME' && e.start_ms > wake.start_ms)
-  const dayStart = p.state === 'unknown' || !wake ? now : wake.start_ms
-  const predictedBed = p.next.find((n) => n.kind === 'BED_TIME')
-  const dayEnd = bed?.start_ms ?? predictedBed?.at ?? dayStart + 13 * 3600_000
-  const naps = recent
-    .filter((e) => e.category === 'NAP' && wake && e.start_ms >= wake.start_ms && e.start_ms <= dayEnd)
-    .map((e) => ({ s: e.start_ms, e: e.end_ms }))
-  const predictedNaps = p.next.filter((n) => n.kind === 'NAP').map((n) => ({ s: n.at, e: n.expectedEnd ?? n.at + 3600_000 }))
+  // Navigating past today is impossible: a future or current date means "today".
+  useEffect(() => { if (tag && tag >= today) nav({ to: '/', search: {}, replace: true }) }, [tag, today, nav])
+
+  const of = (c: Category) => recent.filter((e) => e.category === c)
+  const predictedBed = isToday ? p.next.find((n) => n.kind === 'BED_TIME') : undefined
+  const wake = isToday ? of('WOKE_UP').at(-1) : of('WOKE_UP').find((e) => e.start.slice(0, 10) === tag)
+  const anchor = wake?.start_ms ?? new Date(`${tag ?? today}T00:00`).getTime()
+  const bed = of('BED_TIME').find((e) => e.start_ms > anchor && e.start_ms < anchor + 20 * HOUR)
+  const dayNaps = of('NAP').filter((e) => e.start_ms >= anchor && (!bed || e.start_ms <= bed.start_ms) && e.start_ms < anchor + 20 * HOUR)
+  let dayStart: number, dayEnd: number
+  if (isToday) {
+    dayStart = p.state === 'unknown' || !wake ? now : wake.start_ms
+    dayEnd = bed?.start_ms ?? predictedBed?.at ?? dayStart + 13 * HOUR
+  } else {
+    dayStart = wake?.start_ms ?? Math.min(anchor + 7 * HOUR, dayNaps[0]?.start_ms ?? Infinity)
+    dayEnd = bed?.start_ms ?? Math.max(dayStart + 13 * HOUR, dayNaps.at(-1)?.end_ms ?? 0)
+  }
+  const nextWake = bed && of('WOKE_UP').find((e) => e.start_ms > bed.start_ms)
+  const nightEnd = nextWake?.start_ms ?? dayEnd + 12 * HOUR
+  const night = bed ? of('NIGHT_WAKING').filter((e) => e.start_ms > bed.start_ms && e.start_ms < nightEnd) : []
+  const naps = dayNaps.map((e) => ({ id: e.id, s: e.start_ms, e: e.end_ms, label: e.end_ms === null ? `seit ${wall(e.start)}` : `Nickerchen ${wall(e.start)}–${wall(e.end!)}` }))
+  const napTotal = dayNaps.reduce((sum, e) => sum + ((e.end_ms ?? now) - e.start_ms), 0)
+  const predictedNaps = isToday && p.state === 'day' ? p.next.filter((n) => n.kind === 'NAP').map((n) => ({ s: n.at, e: n.expectedEnd ?? n.at + HOUR })) : []
   const next = p.next[0]
 
   let lead: string, count: string, sub: string | null = null, sub2: string | null = null
-  if (running && running.category === 'NIGHT_WAKING') {
+  if (!isToday) {
+    const n = dayNaps.length
+    lead = 'Tagschlaf'
+    count = n ? dur(napTotal) : '–'
+    sub = n ? `${n} Nickerchen` : wake || bed ? 'Kein Nickerchen eingetragen' : 'Noch nichts eingetragen – tippe auf den Kreis.'
+  } else if (running && running.category === 'NIGHT_WAKING') {
     lead = 'Wach seit'; count = dur(now - running.start_ms); sub = `seit ${wall(running.start)}`
   } else if (running) {
     lead = 'Schläft seit'; count = dur(now - running.start_ms); sub = `eingeschlafen um ${wall(running.start)}`
@@ -50,7 +100,7 @@ function Home() {
   } else if (p.state === 'night' && bed) {
     lead = 'Gute Nacht'; count = dur(now - bed.start_ms); sub = `im Bett seit ${wall(bed.start)}`
   } else if (p.state === 'unknown' || !next) {
-    lead = 'Guten Morgen'; count = '–'; sub = 'Trag ein, wann der Tag begonnen hat.'
+    lead = 'Guten Morgen'; count = '–'; sub = 'Noch nichts eingetragen – tippe auf den Kreis.'
   } else {
     lead = next.kind === 'NAP' ? (naps.length ? 'Nächstes Nickerchen in' : 'Erstes Nickerchen in') : 'Schlafenszeit in'
     count = next.at - now > 60_000 ? dur(next.at - now) : 'jetzt'
@@ -58,49 +108,103 @@ function Home() {
     sub2 = `meist zwischen ${clock(next.windowStart)} und ${clock(next.windowEnd)}`
   }
 
-  const at = () => nowTs()
+  // --- day navigation: arrows, swipe, ?tag= ---
+  const day = isToday ? today : tag!
+  const go = (d: number) => {
+    if (d > 0 && isToday) return
+    const t = addDays(isToday && wake ? wake.start.slice(0, 10) : day, d)
+    nav({ to: '/', search: t >= today ? {} : { tag: t } })
+  }
+  const swipe = useRef<{ x: number; y: number; moved: boolean } | null>(null)
+  const onPointerDown = (e: React.PointerEvent) => { swipe.current = { x: e.clientX, y: e.clientY, moved: false } }
+  const onPointerUp = (e: React.PointerEvent) => {
+    const s = swipe.current
+    if (!s) return
+    const dx = e.clientX - s.x, dy = e.clientY - s.y
+    if (Math.abs(dx) > 60 && Math.abs(dx) > 2 * Math.abs(dy)) { s.moved = true; go(dx > 0 ? -1 : 1) }
+  }
+  // A swipe must not also count as a tap on the ring.
+  const onClickCapture = (e: React.MouseEvent) => { if (swipe.current?.moved) { e.stopPropagation(); swipe.current = null } }
+
+  // --- taps on the ring open the one editor, prefilled ---
+  const zurueck = isToday ? 'heute' : day
+  const at = (ms: number) => toInput(localTs(ms))
+  function edit(kategorie: Category, id?: number) {
+    setOffer(null)
+    if (id) return nav({ to: '/eintrag', search: { id, zurueck } })
+    const fallback = kategorie === 'WOKE_UP' ? `${day}T07:00` : `${day}T19:30`
+    const start = isToday ? at(Math.min(now, kategorie === 'BED_TIME' ? (predictedBed?.at ?? now) : now)) : fallback
+    nav({ to: '/eintrag', search: { kategorie, start, zurueck } })
+  }
+  function onEmpty(t: number) {
+    if (isToday && t > now) return setOffer(null)
+    setOffer(offer === t ? null : t)
+  }
+  const addNap = (t: number) => nav({ to: '/eintrag', search: { kategorie: 'NAP', start: at(t), end: at(Math.min(t + 30 * 60_000, isToday ? now : Infinity)), zurueck } })
+
   return (
-    <>
-      <h1 className="sr">Heute – {child.name}</h1>
+    <div className="home" onPointerDown={onPointerDown} onPointerUp={onPointerUp} onClickCapture={onClickCapture}>
+      <h1 className="sr">{shortDay(day, today)} – {child.name}</h1>
+      <nav className="daynav" aria-label="Tag wählen">
+        <button className="icon" aria-label="Einen Tag zurück" onClick={() => go(-1)}><Chevron dir={-1} /></button>
+        <span className="day">{shortDay(day, today)}</span>
+        <button className="icon" aria-label="Einen Tag vor" disabled={isToday} onClick={() => go(1)}><Chevron dir={1} /></button>
+      </nav>
       <div className="arc-wrap">
         <DayArc
-          start={dayStart} end={dayEnd} now={now} naps={naps} predicted={p.state === 'day' ? predictedNaps : []}
-          wakeLabel={wake && p.state !== 'unknown' ? wall(wake.start) : null}
-          bedLabel={bed ? wall(bed.start) : predictedBed ? clock(predictedBed.at) : null}
-          bedPredicted={!bed}
+          start={dayStart} end={dayEnd} now={isToday ? now : null} naps={naps} predicted={predictedNaps}
+          night={night.map((e) => ({ id: e.id, s: e.start_ms, label: `Nachts wach um ${wall(e.start)}` }))} nightEnd={nightEnd}
+          wake={{ id: wake?.id, label: wake && (!isToday || p.state !== 'unknown') ? wall(wake.start) : null, predicted: !wake }}
+          bed={{ id: bed?.id, label: bed ? wall(bed.start) : predictedBed ? clock(predictedBed.at) : null, predicted: !bed }}
+          offer={offer} onEdit={edit} onEmpty={onEmpty}
         />
         <div className="arc-center" aria-live="polite">
-          <div className="lead">{lead}</div>
-          <div className="count">{count}</div>
-          {sub && <div className="sub">{sub}</div>}
-          {sub2 && <div className="sub small">{sub2}</div>}
+          {offer !== null ? (
+            <>
+              <div className="lead">Neues Nickerchen ab</div>
+              <div className="count">{clock(offer)}</div>
+              <button className="quiet" onClick={() => setOffer(null)}>Abbrechen</button>
+            </>
+          ) : (
+            <>
+              <div className="lead">{lead}</div>
+              <div className="count">{count}</div>
+              {sub && <div className="sub">{sub}</div>}
+              {sub2 && <div className="sub small">{sub2}</div>}
+            </>
+          )}
         </div>
       </div>
 
       <div className="actions">
-        {running?.category === 'NAP' ? (
-          <button disabled={busy} onClick={() => run(() => stopTimer({ data: { at: at() } }))}>Nickerchen beenden</button>
+        {offer !== null ? (
+          <button onClick={() => addNap(offer)}>Nickerchen hier eintragen</button>
+        ) : !isToday ? (
+          <button className="ghost" onClick={() => nav({ to: '/', search: {} })}>Zu heute</button>
+        ) : running?.category === 'NAP' ? (
+          <button disabled={busy} onClick={() => run(() => stopTimer({ data: { at: nowTs() } }), undefined, { text: 'Gespeichert' })}>Nickerchen beenden</button>
         ) : running ? (
           <>
-            <button className="ghost" disabled={busy} onClick={() => run(() => stopTimer({ data: { at: at() } }))}>Wieder eingeschlafen</button>
-            <button disabled={busy} onClick={() => run(() => logEvent({ data: { category: 'WOKE_UP', at: at() } }))}>Aufgewacht</button>
+            <button className="ghost" disabled={busy} onClick={() => run(() => stopTimer({ data: { at: nowTs() } }), undefined, { text: 'Gespeichert' })}>Wieder eingeschlafen</button>
+            <button disabled={busy} onClick={() => run(() => logEvent({ data: { category: 'WOKE_UP', at: nowTs() } }), undefined, { text: 'Gespeichert' })}>Aufgewacht</button>
           </>
         ) : p.state === 'night' ? (
           <>
-            <button className="ghost" disabled={busy} onClick={() => run(() => startTimer({ data: { category: 'NIGHT_WAKING', at: at() } }))}>Nachts wach</button>
-            <button disabled={busy} onClick={() => run(() => logEvent({ data: { category: 'WOKE_UP', at: at() } }))}>Aufgewacht</button>
+            <button className="ghost" disabled={busy} onClick={() => run(() => startTimer({ data: { category: 'NIGHT_WAKING', at: nowTs() } }), undefined, { text: 'Gespeichert' })}>Nachts wach</button>
+            <button disabled={busy} onClick={() => run(() => logEvent({ data: { category: 'WOKE_UP', at: nowTs() } }), undefined, { text: 'Gespeichert' })}>Aufgewacht</button>
           </>
         ) : p.state === 'unknown' ? (
-          <button disabled={busy} onClick={() => run(() => logEvent({ data: { category: 'WOKE_UP', at: at() } }))}>Aufgewacht</button>
+          <button disabled={busy} onClick={() => run(() => logEvent({ data: { category: 'WOKE_UP', at: nowTs() } }), undefined, { text: 'Gespeichert' })}>Aufgewacht</button>
         ) : (
           <>
-            <button disabled={busy} onClick={() => run(() => startTimer({ data: { category: 'NAP', at: at() } }))}>Nickerchen starten</button>
-            <button className="ghost" disabled={busy} onClick={() => run(() => logEvent({ data: { category: 'BED_TIME', at: at() } }))}>Schlafenszeit</button>
+            <button disabled={busy} onClick={() => run(() => startTimer({ data: { category: 'NAP', at: nowTs() } }), undefined, { text: 'Gespeichert' })}>Nickerchen starten</button>
+            <button className="ghost" disabled={busy} onClick={() => run(() => logEvent({ data: { category: 'BED_TIME', at: nowTs() } }), undefined, { text: 'Gespeichert' })}>Schlafenszeit</button>
           </>
         )}
       </div>
       {error && <p className="error center" role="alert">{error}</p>}
-      {p.state === 'day' && <p className="basis">{p.basis}</p>}
-    </>
+      <p className="basis">{isToday && p.state === 'day' ? p.basis : ''}</p>
+    </div>
   )
 }
+

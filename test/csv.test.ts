@@ -84,3 +84,13 @@ test('formatLocal matches the CSV format incl. negative offsets', () => {
   assert.equal(formatLocal(Date.parse(s), -420), s)
   assert.ok(isLocalTs(s))
 })
+
+test('day navigation: calendar arithmetic and labels', async () => {
+  const { addDays, shortDay } = await import('../src/lib/time.ts')
+  assert.equal(addDays('2026-12-31', 1), '2027-01-01')
+  assert.equal(addDays('2026-03-01', -1), '2026-02-28')
+  assert.equal(addDays('2026-03-29', 1), '2026-03-30') // DST switch in Europe
+  assert.equal(shortDay('2026-12-24', '2026-12-24'), 'Heute')
+  assert.equal(shortDay('2026-12-23', '2026-12-24'), 'Gestern')
+  assert.equal(shortDay('2026-12-22', '2026-12-24'), 'Di., 22.12.')
+})
