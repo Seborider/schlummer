@@ -28,9 +28,9 @@ Then open the address, create the household, then add the second parent under Ei
 
 | Task | Command (on the PVE host) |
 |---|---|
-| Update to the latest `main` (backs up first, rolls back if the new version does not start) | `pct exec <CTID> -- schlummer update` |
-| Backup now (also runs nightly at 03:30, keeps 14) | `pct exec <CTID> -- schlummer backup` |
-| Restore | `pct exec <CTID> -- schlummer restore /var/lib/schlummer/backups/schlummer-<datum>.db` |
+| Update to the latest `main` (backs up first, rolls back if the new version does not start) | `pct exec <CTID> -- /usr/local/bin/schlummer update` |
+| Backup now (also runs nightly at 03:30, keeps 14) | `pct exec <CTID> -- /usr/local/bin/schlummer backup` |
+| Restore | `pct exec <CTID> -- /usr/local/bin/schlummer restore /var/lib/schlummer/backups/schlummer-<datum>.db` |
 
 Backups are SQLite snapshots plus a CSV export in `/var/lib/schlummer/backups`. Add the container to a vzdump/PBS job for an off-host copy.
 

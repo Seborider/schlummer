@@ -2,7 +2,7 @@
 # Schlummer – Proxmox VE installer (run on the PVE host as root):
 #   bash -c "$(curl -fsSL https://raw.githubusercontent.com/Seborider/schlummer/main/proxmox/schlummer.sh)"
 # Creates a Debian 12 LXC, installs Schlummer + Tailscale inside, prints the https://*.ts.net address.
-# Update later from the host:  pct exec <CTID> -- schlummer update
+# Update later from the host:  pct exec <CTID> -- /usr/local/bin/schlummer update
 set -euo pipefail
 
 REPO="${SCHLUMMER_REPO:-Seborider/schlummer}"
@@ -64,7 +64,7 @@ pct create "$CTID" "${TMPL_STORAGE}:vztmpl/${TEMPLATE}" \
   --hostname "$HOSTNAME" --cores "$CORES" --memory "$RAM" --swap 512 \
   --rootfs "${STORAGE}:${DISK}" --net0 "name=eth0,bridge=${BRIDGE},ip=dhcp" \
   --unprivileged 1 --features nesting=1 --onboot 1 --tags schlummer \
-  --description "$APP – Schlaf-Tracker. Update: pct exec $CTID -- schlummer update" >/dev/null
+  --description "$APP – Schlaf-Tracker. Update: pct exec $CTID -- /usr/local/bin/schlummer update" >/dev/null
 # Tailscale needs /dev/net/tun inside the unprivileged container.
 cat >>"/etc/pve/lxc/${CTID}.conf" <<'EOF'
 lxc.cgroup2.devices.allow: c 10:200 rwm
@@ -83,7 +83,7 @@ pct exec "$CTID" -- env LANG=C.UTF-8 LC_ALL=C.UTF-8 SCHLUMMER_REPO="$REPO" SCHLU
 
 echo
 ok "$APP ist installiert."
-echo "   Update:   pct exec $CTID -- schlummer update"
-echo "   Backup:   läuft jede Nacht um 03:30 nach /var/lib/schlummer/backups (manuell: pct exec $CTID -- schlummer backup)"
-echo "   Restore:  pct exec $CTID -- schlummer restore /var/lib/schlummer/backups/schlummer-<datum>.db"
+echo "   Update:   pct exec $CTID -- /usr/local/bin/schlummer update"
+echo "   Backup:   läuft jede Nacht um 03:30 nach /var/lib/schlummer/backups (manuell: pct exec $CTID -- /usr/local/bin/schlummer backup)"
+echo "   Restore:  pct exec $CTID -- /usr/local/bin/schlummer restore /var/lib/schlummer/backups/schlummer-<datum>.db"
 echo "   Tipp:     Nimm den Container in einen Proxmox-Backup-Job (vzdump/PBS) auf, damit es eine Kopie außerhalb gibt."
