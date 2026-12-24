@@ -1,0 +1,7 @@
+// Change these two lines once, then open Schlummer.xcodeproj and run on your iPhone.
+// DEVELOPMENT_TEAM: Xcode → Settings → Accounts → your team → Team ID.
+// BUNDLE_PREFIX: any reverse-DNS id that is yours (must be unique at Apple).
+DEVELOPMENT_TEAM =
+BUNDLE_PREFIX = de.example.schlummer
+
+APP_GROUP = group.$(BUNDLE_PREFIX)

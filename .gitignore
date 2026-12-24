@@ -1,0 +1,9 @@
+node_modules/
+.output/
+.tanstack/
+.vinxi/
+dist/
+data/
+# private family data: the real export is the test fixture but never committed
+*.csv
+Screen.png
