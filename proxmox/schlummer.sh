@@ -25,11 +25,14 @@ CORES=1
 RAM=1024
 DISK=4
 BRIDGE=vmbr0
-STORAGE=$(pvesm status -content rootdir | awk 'NR>1 {print $1; exit}')
-TMPL_STORAGE=$(pvesm status -content vztmpl | awk 'NR>1 {print $1; exit}')
+# Active storage with the most free space (pvesm columns: Name Type Status Total Used Available %; KiB).
+best_storage() { pvesm status -content "$1" 2>/dev/null | awk 'NR>1 && $3=="active" {print $6, $1}' | sort -n | tail -1 | cut -d' ' -f2; }
+free_kib() { pvesm status 2>/dev/null | awk -v s="$1" '$1==s {print $6}'; }
+STORAGE=$(best_storage rootdir)
+TMPL_STORAGE=$(best_storage vztmpl)
 TS_AUTHKEY=""
 
-whiptail --title "$APP" --yesno "Neuen LXC-Container für $APP anlegen?\n\nStandard: CT $CTID, ${CORES} Kern, ${RAM} MB RAM, ${DISK} GB auf '$STORAGE', Netz $BRIDGE (DHCP)." 13 64 || exit 0
+whiptail --title "$APP" --yesno "Neuen LXC-Container für $APP anlegen?\n\nStandard: CT $CTID, ${CORES} Kern, ${RAM} MB RAM, ${DISK} GB auf '$STORAGE' ($(( $(free_kib "$STORAGE") / 1024 / 1024 )) GB frei), Netz $BRIDGE (DHCP)." 13 70 || exit 0
 if ! whiptail --title "$APP" --yesno "Standard-Einstellungen verwenden?" --yes-button "Standard" --no-button "Anpassen" 8 50; then
   CTID=$(whiptail --inputbox "Container-ID" 8 50 "$CTID" 3>&1 1>&2 2>&3)
   HOSTNAME=$(whiptail --inputbox "Hostname" 8 50 "$HOSTNAME" 3>&1 1>&2 2>&3)
@@ -41,6 +44,10 @@ if ! whiptail --title "$APP" --yesno "Standard-Einstellungen verwenden?" --yes-b
 fi
 TS_AUTHKEY=$(whiptail --passwordbox "Tailscale Auth-Key (optional).\nLeer lassen, um dich stattdessen per Link anzumelden." 10 60 3>&1 1>&2 2>&3) || true
 [ -n "$STORAGE" ] && [ -n "$TMPL_STORAGE" ] || die "Kein passender Storage gefunden"
+# Need the disk plus 1 GB headroom; directory storages hold the disk as a growing file.
+need=$(( (DISK + 1) * 1024 * 1024 ))
+[ "$(free_kib "$STORAGE")" -ge "$need" ] 2>/dev/null || die "Storage '$STORAGE' hat zu wenig freien Platz für ${DISK} GB"
+[ "$(free_kib "$TMPL_STORAGE")" -ge $((1024 * 1024)) ] 2>/dev/null || die "Storage '$TMPL_STORAGE' hat zu wenig Platz für die Vorlage"
 pct status "$CTID" >/dev/null 2>&1 && die "CT $CTID existiert bereits"
 
 # --- template ---
