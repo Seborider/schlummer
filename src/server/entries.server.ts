@@ -17,7 +17,8 @@ export const runningEntry = (db: Db, childId: number) =>
   (db.prepare(`SELECT * FROM entries WHERE child_id = ? AND "end" IS NULL`).get(childId) as Entry | undefined) ?? null
 
 export function predictionFor(db: Db, childId: number, now = Date.now()) {
-  return predict(entriesBetween(db, childId, now - 31 * DAY, now + 1), now)
+  // A year of history: the "Schätzung" fallback needs days older than the 28-day window.
+  return predict(entriesBetween(db, childId, now - 400 * DAY, now + 1), now)
 }
 
 function friendly(e: unknown): never {

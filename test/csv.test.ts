@@ -94,3 +94,22 @@ test('day navigation: calendar arithmetic and labels', async () => {
   assert.equal(shortDay('2026-12-23', '2026-12-24'), 'Gestern')
   assert.equal(shortDay('2026-12-22', '2026-12-24'), 'Di., 22.12.')
 })
+
+test('24h dial: a nap at 10:00 sits at 10 on the clock, also on DST days', async () => {
+  const { clockAngle } = await import('../src/lib/time.ts')
+  const at = (s: string) => new Date(s).getTime() // device-local wall time
+  for (const day of ['2026-12-24', '2026-03-29', '2026-10-25']) {
+    const m = at(`${day}T00:00`)
+    assert.equal(clockAngle(at(`${day}T12:00`), m), 0)
+    assert.equal(clockAngle(at(`${day}T06:00`), m), -90)
+    assert.equal(clockAngle(at(`${day}T10:00`), m), -30)
+    assert.equal(clockAngle(at(`${day}T21:00`), m), 135)
+  }
+  assert.equal(clockAngle(at('2026-12-25T02:00'), at('2026-12-24T00:00')), 210) // the night after continues past 180°
+})
+
+test('greeting follows the time of day', async () => {
+  const { greeting } = await import('../src/lib/time.ts')
+  assert.deepEqual([4, 5, 10, 11, 16, 17, 21, 22, 0].map(greeting),
+    ['Gute Nacht', 'Guten Morgen', 'Guten Morgen', 'Guten Tag', 'Guten Tag', 'Guten Abend', 'Guten Abend', 'Gute Nacht', 'Gute Nacht'])
+})

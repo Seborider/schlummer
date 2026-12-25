@@ -41,3 +41,45 @@ test('woke up later: windows shift, running nap and night state', () => {
   const bed = { start: '2026-03-15T19:10:00.000+01:00', end: '2026-03-15T19:10:00.000+01:00', category: 'BED_TIME' }
   assert.equal(predict([...days, wake, { ...nap, end: '2026-03-15T14:00:00.000+01:00' }, bed], t('20:00')).state, 'night')
 })
+
+const wakeAt = (hhmm: string, d = '2026-03-15') => ({ start: `${d}T${hhmm}:00.000+01:00`, end: `${d}T${hhmm}:00.000+01:00`, category: 'WOKE_UP' })
+
+test('a wake-up logged today brings a learned nap suggestion', () => {
+  const p = predict([...days, wakeAt('06:30')], t('06:35'))
+  assert.equal(p.estimate, undefined)
+  assert.equal(p.next[0].kind, 'NAP')
+})
+
+test('no wake-up today: estimate anchored at the typical wake-up', () => {
+  const p = predict(days, t('09:00'))
+  assert.equal(p.state, 'unknown')
+  assert.equal(p.estimate, true)
+  assert.equal(fmt(p.wakeAt!), '06:30')
+  assert.deepEqual(p.next.map((n) => [n.kind, fmt(n.at)]), [['NAP', '12:00'], ['BED_TIME', '19:00']])
+  assert.match(p.basis, /^Schätzung/)
+  assert.equal(predict(days, t('21:00')).next.length, 0) // too late for an unlogged day
+})
+
+test('history older than 28 days only: estimate, not a learned prediction', () => {
+  const later = Date.parse('2026-05-01T09:00:00.000+02:00')
+  const wake = { start: '2026-05-01T06:30:00.000+02:00', end: '2026-05-01T06:30:00.000+02:00', category: 'WOKE_UP' }
+  const p = predict([...days, wake], later)
+  assert.equal(p.state, 'day')
+  assert.equal(p.estimate, true)
+  assert.equal(p.next[0].kind, 'NAP')
+})
+
+test('flagged wake-up (12:30) still starts the day, as an estimate', () => {
+  const p = predict([...days, wakeAt('12:30')], t('12:45'))
+  assert.equal(p.state, 'day')
+  assert.equal(p.estimate, true)
+  assert.ok(p.next.length > 0)
+})
+
+test('no history at all: nothing to suggest', () => {
+  const p = predict([wakeAt('06:30')], t('07:00'))
+  assert.equal(p.state, 'day') // the logged wake-up still counts: the ring shows it
+  assert.equal(p.next.length, 0)
+  assert.equal(predict([wakeAt('06:30'), { start: '2026-03-15T06:50:00.000+01:00', end: null, category: 'NAP' }], t('07:00')).state, 'nap')
+  assert.equal(p.basis, 'Noch zu wenig Verlauf')
+})

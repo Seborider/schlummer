@@ -109,8 +109,10 @@ input, select {
   padding: 12px 16px;
 }
 input[type='file'] { padding: 8px; }
+.drop { margin-top: 16px; padding: 16px; border: 1.5px dashed rgb(255 255 255 / 0.2); border-radius: var(--r-sheet); }
+.drop.over { border-color: var(--lilac); }
 .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-.error { color: var(--danger); margin: 12px 0; }
+.error { color: var(--danger); margin: 12px 0; overflow-wrap: anywhere; }
 .ok { color: var(--ok); margin: 12px 0; }
 
 /* Segmented category picker */

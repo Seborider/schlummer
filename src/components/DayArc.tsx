@@ -1,21 +1,25 @@
-// The day as an open ring: wake-up bottom-left, bedtime bottom-right, naps on the ring, the night in the gap below.
+// The day as a 24-hour dial: every entry sits at its clock time, the night in the open gap below.
 // Recorded data is solid; predictions are dotted outlines. Every mark is a ≥44 px tap target.
-import type { KeyboardEvent, MouseEvent } from 'react'
+import type { KeyboardEvent, MouseEvent, ReactNode } from 'react'
 import type { Category } from '../lib/csv.ts'
-import { clock } from '../lib/time.ts'
+import { clock, clockAngle } from '../lib/time.ts'
 import { Dawn, Dusk, NapMoon } from './icons.tsx'
 
 type Nap = { id: number; s: number; e: number | null; label: string }
-type Marker = { id?: number; label: string | null; predicted: boolean }
+/** at: where the marker sits; null = not known yet (drawn at the ring's end, no time). */
+type Marker = { id?: number; at: number | null; label: string | null; predicted: boolean }
 type Props = {
-  start: number
-  end: number
+  /** Local midnight of the shown day: the dial's 00:00. */
+  midnight: number
+  /** Start of the live "awake so far" fill (today's wake-up); null: no fill. */
+  start: number | null
   /** null on past days: no "now" dot, no live fill. */
   now: number | null
   naps: Nap[]
   predicted: { s: number; e: number }[]
+  /** Predicted naps are a fallback estimate: drawn fainter. */
+  estimate?: boolean
   night: { id: number; s: number; label: string }[]
-  nightEnd: number
   wake: Marker
   bed: Marker
   offer: number | null
@@ -23,7 +27,9 @@ type Props = {
   onEmpty: (at: number) => void
 }
 
-const C = 150, R = 112, W = 30, SPAN = 270
+// A 24-hour dial: 12:00 on top, 06:00 left, 18:00 right; the open gap at the bottom is 21:00–03:00.
+const C = 150, R = 104, W = 30, SPAN = 270
+const DEG_PER_MIN = 360 / 1440
 // 44 px at the ring's 350 px phone width is ~38 viewBox units.
 const HIT = 40, HIT_R = 21
 const pt = (deg: number, r: number) => {
@@ -31,7 +37,8 @@ const pt = (deg: number, r: number) => {
   return [C + r * Math.sin(a), C - r * Math.cos(a)] as const
 }
 const f = (n: number) => n.toFixed(2)
-const clamp = (x: number) => Math.min(1, Math.max(0, x))
+/** Same direction, within (-180, 180]: for single points after midnight. */
+const norm = (a: number) => ((((a + 180) % 360) + 360) % 360) - 180
 
 function arc(a1: number, a2: number, r = R) {
   const [x1, y1] = pt(a1, r), [x2, y2] = pt(a2, r)
@@ -57,32 +64,88 @@ function Hit({ label, onAct, children }: { label: string; onAct: () => void; chi
   )
 }
 
-export function DayArc({ start, end, now, naps, predicted, night, nightEnd, wake, bed, offer, onEdit, onEmpty }: Props) {
-  const ang = (t: number) => -SPAN / 2 + SPAN * clamp((t - start) / Math.max(1, end - start))
-  // The night after bedtime fills the gap between the two markers.
-  const nightAng = (t: number) => 152 + 56 * clamp((t - end) / Math.max(1, nightEnd - end))
-  const [wx, wy] = pt(-SPAN / 2, R), [bx, by] = pt(SPAN / 2, R)
-  const label = (deg: number, text: string, key: string, fill = 'var(--lilac)') => {
-    const [x, y] = pt(deg, R + W / 2 + 14)
+export function DayArc({ midnight, start, now, naps, predicted, estimate, night, wake, bed, offer, onEdit, onEmpty }: Props) {
+  const ang = (t: number) => clockAngle(t, midnight)
+  const label = (deg: number, text: string, key: string, fill = 'var(--lilac)', r = R + W / 2 + 10) => {
+    const [px, y] = pt(deg, r)
+    const anchor = Math.abs(deg) < 12 || Math.abs(deg) > 168 ? 'middle' : deg < 0 ? 'end' : 'start'
+    // Near 06:00 / 18:00 a label would run off the phone screen: keep its outer edge within the page padding.
+    const x = anchor === 'end' ? Math.max(px, 20) : anchor === 'start' ? Math.min(px, 280) : px
     return (
-      <text key={key} x={x} y={y + 4} textAnchor={Math.abs(deg) < 12 ? 'middle' : deg < 0 ? 'end' : 'start'}
-        fill={fill} fontSize="12" fontWeight="600" className="num">{text}</text>
+      <text key={key} x={x} y={y + 4} textAnchor={anchor}
+        fill={fill} fontSize="12" fontWeight="600" className="num" pointerEvents="none">{text}</text>
     )
   }
+
+  // Time labels outside the ring. Recorded naps first, then predictions; a label that would touch
+  // an earlier one or a wake/bed marker is left out. ponytail: clock() uses the device's timezone.
+  const MIN_GAP = 14
+  // The sunrise marker always sits at the ring's bottom-left end, its time underneath (a fixed visual anchor).
+  const wAng = -SPAN / 2
+  const bAng = bed.at === null ? SPAN / 2 : norm(ang(bed.at))
+  const taken: number[] = []
+  const texts: ReactNode[] = []
+  const put = (deg: number, text: string, key: string, fill?: string, r?: number) => {
+    if (taken.some((a) => Math.abs(a - deg) < MIN_GAP)) return false
+    taken.push(deg)
+    texts.push(label(deg, text, key, fill, r))
+    return true
+  }
+  // Bedtime first: outside its marker circle (r 19), like the nap times.
+  taken.push(wAng)
+  if (bed.label) put(bAng, bed.label, 'bed', 'var(--ember)', R + 30)
+  for (const n of naps) {
+    const a1 = ang(n.s), a2 = n.e === null ? a1 : ang(n.e)
+    put(a1, clock(n.s), `r1${n.id}`)
+    if (n.e !== null) put(a2, clock(n.e), `r2${n.id}`)
+  }
+  predicted.forEach((p, i) => {
+    const a1 = ang(p.s), a2 = Math.max(ang(p.e), a1 + 4)
+    put(a1, clock(p.s), `l1${i}`)
+    put(a2, clock(p.e), `l2${i}`)
+  })
 
   function pick(e: MouseEvent<SVGPathElement>) {
     const box = e.currentTarget.ownerSVGElement!.getBoundingClientRect()
     const x = ((e.clientX - box.left) / box.width) * 300 - C, y = ((e.clientY - box.top) / box.height) * 300 - C
     const deg = (Math.atan2(x, -y) * 180) / Math.PI
     if (Math.abs(deg) > SPAN / 2) return
-    const at = start + ((deg + SPAN / 2) / SPAN) * (end - start)
+    // ponytail: plain minutes after midnight, an hour off on the DST-switch day.
+    const at = midnight + (deg / DEG_PER_MIN + 720) * 60_000
     onEmpty(Math.round(at / 300_000) * 300_000) // 5-minute steps
   }
 
+  /** Wake-up / bedtime: a circle on the ring at its time (its time label is one of the texts above). */
+  const marker = (m: Marker, deg: number, cat: 'WOKE_UP' | 'BED_TIME') => {
+    const [x, y] = pt(deg, R)
+    const color = cat === 'WOKE_UP' ? 'var(--dawn)' : 'var(--ember)'
+    const name = cat === 'WOKE_UP' ? 'Aufgewacht' : 'Schlafenszeit'
+    return (
+      <Hit label={m.id ? `${name} um ${m.label} bearbeiten` : `${cat === 'WOKE_UP' ? 'Aufwachen' : 'Schlafenszeit'} eintragen`} onAct={() => onEdit(cat, m.id)}>
+        <circle cx={x} cy={y} r="19" fill="var(--night)" stroke={color} strokeWidth="2.5" strokeDasharray={m.predicted ? '0 5.5' : undefined} strokeLinecap="round" />
+        <svg x={x - 11} y={y - 12} width="22" height="22" style={{ color }}>{cat === 'WOKE_UP' ? <Dawn size={22} /> : <Dusk size={22} />}</svg>
+        {cat === 'WOKE_UP' && m.label && <text x={x} y={y + 36} textAnchor="middle" fill={color} fontSize="12" fontWeight="600" className="num">{m.label}</text>}
+        <circle cx={x} cy={y} r={HIT_R + 3} fill="transparent" className="hit-area" />
+      </Hit>
+    )
+  }
+
   return (
-    <svg viewBox="0 0 300 300" role="group" aria-label="Tagesverlauf">
+    <svg viewBox="0 0 300 300" role="group" aria-label="Tagesverlauf (24 Stunden, 12 Uhr oben)">
       <path d={arc(-SPAN / 2, SPAN / 2)} stroke="var(--ring)" strokeWidth={W} strokeLinecap="round" fill="none" />
-      {now !== null && now > start && <path d={arc(-SPAN / 2, ang(now))} stroke="rgb(164 162 248 / 0.10)" strokeWidth={W} strokeLinecap="round" fill="none" />}
+      {/* Clock face: ticks every 3 hours, only 12 labelled (6 and 18 would collide with the centre text). */}
+      {[3, 6, 9, 12, 15, 18, 21].map((h) => {
+        const deg = (h * 60 - 720) * DEG_PER_MIN
+        const [x1, y1] = pt(deg, R - W / 2 + 2), [x2, y2] = pt(deg, R - W / 2 + 6), [tx, ty] = pt(deg, R - W / 2 - 9)
+        return (
+          <g key={h} pointerEvents="none" opacity="0.55">
+            <line x1={x1} y1={y1} x2={x2} y2={y2} stroke="var(--mist)" strokeWidth="1.5" strokeLinecap="round" />
+            {h === 12 && <text x={tx} y={ty + 3.5} textAnchor="middle" fill="var(--mist)" fontSize="10" className="num">{h}</text>}
+          </g>
+        )
+      })}
+      {/* Awake so far: from the (pinned) sunrise icon to now. */}
+      {now !== null && start !== null && now > start && <path d={arc(-SPAN / 2, ang(now))} stroke="rgb(164 162 248 / 0.10)" strokeWidth={W} strokeLinecap="round" fill="none" />}
       {/* Empty parts of the ring: pointer only; keyboard users add entries with the plus button. */}
       <path d={arc(-SPAN / 2, SPAN / 2)} stroke="transparent" strokeWidth={HIT + 4} fill="none" className="ring-hit" onClick={pick} />
 
@@ -90,11 +153,9 @@ export function DayArc({ start, end, now, naps, predicted, night, nightEnd, wake
         const a1 = ang(p.s), a2 = Math.max(ang(p.e), a1 + 4)
         const [mx, my] = pt((a1 + a2) / 2, R)
         return (
-          <g key={`p${i}`} pointerEvents="none">
+          <g key={`p${i}`} pointerEvents="none" opacity={estimate ? 0.6 : 1}>
             <path d={capsule(a1, a2)} fill="var(--capsule)" stroke="var(--lilac)" strokeWidth="2.2" strokeDasharray="0 6" strokeLinecap="round" />
             <svg x={mx - 11} y={my - 11} width="22" height="22" style={{ color: 'var(--lilac)' }}><NapMoon /></svg>
-            {label(a1, clock(p.s), `l1${i}`)}
-            {a2 - a1 > 22 && label(a2, clock(p.e), `l2${i}`)}
           </g>
         )
       })}
@@ -103,23 +164,22 @@ export function DayArc({ start, end, now, naps, predicted, night, nightEnd, wake
         const a1 = ang(n.s), a2 = Math.max(ang(n.e ?? now ?? n.s), a1 + 3)
         // The tap target is at least ~20° (≈44 px) long even for a short nap.
         const pad = Math.max(0, (20 - (a2 - a1)) / 2)
+        // A running nap: a cloud where it began, the segment grows to now. A finished one: the span, cloud in the middle.
+        const [ix, iy] = pt(n.e === null ? a1 : (a1 + a2) / 2, R)
         return (
           <Hit key={n.id} label={`${n.label} bearbeiten`} onAct={() => onEdit('NAP', n.id)}>
             <path d={arc(a1, a2)} stroke="var(--lilac)" strokeOpacity={n.e ? 0.6 : 0.95} strokeWidth={W - 10} strokeLinecap="round" fill="none" />
-            <path d={capsule(a1 - pad, a2 + pad, HIT)} fill="transparent" className="hit-area" />
-            {n.e === null && (
-              // Set along the ring so it never sticks out sideways. ponytail: upside down for naps in the last ~45° of the day.
-              <>
-                <path id={`run${n.id}`} d={arc(a1 - 2, a1 + 120, R + W / 2 + 6)} fill="none" />
-                <text fill="var(--ink)" fontSize="12" fontWeight="600" className="num"><textPath href={`#run${n.id}`}>{n.label}</textPath></text>
-              </>
+            {n.e === null && <circle cx={ix} cy={iy} r="13" fill="var(--night)" stroke="var(--lilac)" strokeWidth="2" />}
+            {(n.e === null || a2 - a1 > 12) && (
+              <svg x={ix - 9} y={iy - 9} width="18" height="18" style={{ color: n.e === null ? 'var(--lilac)' : 'var(--night)' }}><NapMoon size={18} /></svg>
             )}
+            <path d={capsule(a1 - pad, a2 + pad, HIT)} fill="transparent" className="hit-area" />
           </Hit>
         )
       })}
 
       {night.map((n) => {
-        const a = nightAng(n.s)
+        const a = norm(ang(n.s))
         const [x1, y1] = pt(a, R - 8), [x2, y2] = pt(a, R + 8), [cx, cy] = pt(a, R)
         return (
           <Hit key={n.id} label={`${n.label} bearbeiten`} onAct={() => onEdit('NIGHT_WAKING', n.id)}>
@@ -129,22 +189,13 @@ export function DayArc({ start, end, now, naps, predicted, night, nightEnd, wake
         )
       })}
 
-      {now !== null && now > start && now < end && <circle cx={pt(ang(now), R)[0]} cy={pt(ang(now), R)[1]} r="4.5" fill="#fff" pointerEvents="none" />}
+      {texts}
+
+      {now !== null && <circle cx={pt(norm(ang(now)), R)[0]} cy={pt(norm(ang(now)), R)[1]} r="4.5" fill="#fff" pointerEvents="none" />}
       {offer !== null && <circle cx={pt(ang(offer), R)[0]} cy={pt(ang(offer), R)[1]} r="7" fill="var(--ink)" stroke="var(--night)" strokeWidth="3" pointerEvents="none" />}
 
-      <Hit label={wake.id ? `Aufgewacht um ${wake.label} bearbeiten` : 'Aufwachen eintragen'} onAct={() => onEdit('WOKE_UP', wake.id)}>
-        <circle cx={wx} cy={wy} r="21" fill="var(--night)" stroke="var(--dawn)" strokeWidth="2.5" strokeDasharray={wake.predicted ? '0 5.5' : undefined} strokeLinecap="round" />
-        <svg x={wx - 12} y={wy - 13} width="24" height="24" style={{ color: 'var(--dawn)' }}><Dawn size={24} /></svg>
-        {wake.label && <text x={wx} y={wy + 42} textAnchor="middle" fill="var(--dawn)" fontSize="15" className="num">{wake.label}</text>}
-        <circle cx={wx} cy={wy} r={HIT_R + 3} fill="transparent" className="hit-area" />
-      </Hit>
-
-      <Hit label={bed.id ? `Schlafenszeit um ${bed.label} bearbeiten` : 'Schlafenszeit eintragen'} onAct={() => onEdit('BED_TIME', bed.id)}>
-        <circle cx={bx} cy={by} r="21" fill="var(--night)" stroke="var(--ember)" strokeWidth="2.5" strokeDasharray={bed.predicted ? '0 5.5' : undefined} strokeLinecap="round" />
-        <svg x={bx - 12} y={by - 13} width="24" height="24" style={{ color: 'var(--ember)' }}><Dusk size={24} /></svg>
-        {bed.label && <text x={bx} y={by + 42} textAnchor="middle" fill="var(--ember)" fontSize="15" className="num">{bed.label}</text>}
-        <circle cx={bx} cy={by} r={HIT_R + 3} fill="transparent" className="hit-area" />
-      </Hit>
+      {marker(wake, wAng, 'WOKE_UP')}
+      {marker(bed, bAng, 'BED_TIME')}
     </svg>
   )
 }

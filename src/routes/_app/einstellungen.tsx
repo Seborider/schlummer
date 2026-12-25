@@ -1,5 +1,5 @@
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useAction } from '../../components/useAction.ts'
 import {
   addParent, changePassword, createApiToken, getSettings, importFn, logout, renameChild, revokeApiToken, subscribePush, testPush,
@@ -73,7 +73,23 @@ function Parents({ parents, me }: { parents: string[]; me: string }) {
 
 function ImportExport({ count }: { count: number }) {
   const { run, error, busy } = useAction()
+  const [file, setFile] = useState<File | null>(null)
   const [report, setReport] = useState<ImportReport | null>(null)
+  const [over, setOver] = useState(false)
+  const input = useRef<HTMLInputElement>(null)
+  const out = useRef<HTMLDivElement>(null)
+  const pick = (f: File | undefined) => { if (f) { setFile(f); setReport(null) } }
+  async function doImport(f: File) {
+    setReport(null)
+    await run(async () => {
+      let text: string
+      try { text = await f.text() } catch { throw new Error('Datei konnte nicht gelesen werden. Liegt sie noch in iCloud? Erst in „Dateien“ laden.') }
+      setReport(await importFn({ data: { text } }))
+      setFile(null)
+      if (input.current) input.current.value = ''
+    }, undefined, { text: 'Importiert' })
+    out.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+  }
   return (
     <>
       <h2>Daten</h2>
@@ -81,33 +97,38 @@ function ImportExport({ count }: { count: number }) {
       <div className="actions" style={{ justifyContent: 'flex-start' }}>
         <a className="btn ghost" href="/api/export.csv" download>Als CSV exportieren</a>
       </div>
-      <label htmlFor="csv">CSV importieren (doppelte Einträge werden übersprungen)</label>
-      <input id="csv" type="file" accept=".csv,text/csv" disabled={busy}
-        onChange={async (e) => {
-          const file = e.target.files?.[0]
-          if (!file) return
-          const text = await file.text()
-          setReport(null)
-          run(async () => setReport(await importFn({ data: { text } })))
-          e.target.value = ''
-        }} />
-      {busy && <p className="muted">Importiere …</p>}
-      {error && <p className="error">{error}</p>}
-      {report && (
-        <div role="status">
-          <p className="ok">{report.imported} importiert, {report.skipped} übersprungen (schon vorhanden), {report.invalid.length} ungültig.</p>
-          {report.invalid.length > 0 && (
-            <details open><summary>Ungültige Zeilen</summary>
-              <ul className="small">{report.invalid.slice(0, 50).map((i) => <li key={i.line}>Zeile {i.line}: {i.error}</li>)}</ul>
-            </details>
-          )}
-          {report.warnings.length > 0 && (
-            <details><summary>{report.warnings.length} Hinweise (importiert, aber nicht für die Vorhersage genutzt)</summary>
-              <ul className="small">{report.warnings.map((w) => <li key={w.line}>Zeile {w.line} ({w.start.slice(0, 16).replace('T', ' ')}): {w.warning}</li>)}</ul>
-            </details>
-          )}
+      {/* Some browsers (Dia) never open the file picker: dropping the file here works everywhere. */}
+      <div className={over ? 'drop over' : 'drop'}
+        onDragOver={(e) => { e.preventDefault(); setOver(true) }} onDragLeave={() => setOver(false)}
+        onDrop={(e) => { e.preventDefault(); setOver(false); pick(e.dataTransfer.files[0]) }}>
+        <p className="muted small" style={{ margin: 0 }}>CSV importieren – doppelte Einträge werden übersprungen.</p>
+        <input ref={input} id="csv" type="file" accept=".csv,text/csv" className="sr" tabIndex={-1} aria-hidden="true"
+          onChange={(e) => pick(e.target.files?.[0])} />
+        <div className="actions" style={{ justifyContent: 'flex-start' }}>
+          <button type="button" className="ghost" disabled={busy} onClick={() => input.current?.click()}>Datei wählen</button>
+          <button type="button" disabled={!file || busy} onClick={() => file && doImport(file)}>{busy ? 'Importiere …' : 'Importieren'}</button>
         </div>
-      )}
+        <p className="muted small" style={{ margin: 0 }}>{file ? `${file.name} · ${Math.max(1, Math.round(file.size / 1024))} KB` : 'Keine Datei gewählt – oder die Datei hierher ziehen.'}</p>
+      </div>
+      <div ref={out} aria-live="polite">
+        {error && <p className="error">Import fehlgeschlagen – nichts wurde gespeichert. {error}</p>}
+        {report && (
+          <div role="status">
+            <p className="ok">Importiert: {report.imported} neu, {report.skipped} übersprungen (schon vorhanden), {report.invalid.length} ungültig.</p>
+            {report.invalid.length > 0 && (
+              <details open><summary>Ungültige Zeilen (nicht importiert)</summary>
+                <ul className="small">{report.invalid.slice(0, 50).map((i) => <li key={i.line}>Zeile {i.line}: {i.error}</li>)}</ul>
+                {report.invalid.length > 50 && <p className="muted small">… und {report.invalid.length - 50} weitere.</p>}
+              </details>
+            )}
+            {report.warnings.length > 0 && (
+              <details><summary>{report.warnings.length} Hinweise (importiert, aber nicht für die Vorhersage genutzt)</summary>
+                <ul className="small">{report.warnings.map((w) => <li key={w.line}>Zeile {w.line} ({w.start.slice(0, 16).replace('T', ' ')}): {w.warning}</li>)}</ul>
+              </details>
+            )}
+          </div>
+        )}
+      </div>
     </>
   )
 }

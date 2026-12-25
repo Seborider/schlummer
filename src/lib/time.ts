@@ -53,3 +53,14 @@ export const CATEGORY_LABEL: Record<string, string> = {
 
 export const dayLabel = (date: string) =>
   new Date(`${date}T12:00:00`).toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long' })
+
+/** Angle on the 24-hour dial (12:00 = 0°, 06:00 = -90°, 18:00 = 90°) by the device's wall clock; the next day continues past 180°. DST-safe. */
+export function clockAngle(t: number, midnight: number): number {
+  const d = new Date(t)
+  const days = Math.round((new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime() - midnight) / 86_400_000)
+  return (days * 1440 + d.getHours() * 60 + d.getMinutes() + d.getSeconds() / 60 - 720) / 4
+}
+
+/** Greeting for the device's hour of day. */
+export const greeting = (hour: number) =>
+  hour >= 5 && hour < 11 ? 'Guten Morgen' : hour >= 11 && hour < 17 ? 'Guten Tag' : hour >= 17 && hour < 22 ? 'Guten Abend' : 'Gute Nacht'

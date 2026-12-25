@@ -45,12 +45,13 @@ export function statsFor(db: Db, childId: number, days: number) {
 
   // Prediction accuracy over the last (at most) 30 complete days, same method as scripts/backtest.ts.
   const firstNap: number[] = [], bed: number[] = []
+  const learned = (ev: typeof all, t: number) => { const p = predict(ev, t); return p.estimate ? [] : p.next }
   for (const d of ds.filter((d) => d.bed !== null && now - d.wake < Math.min(days, 30) * DAY)) {
     const upTo = (t: number) => all.filter((e) => ms(e.start) <= t)
-    const p = predict(upTo(d.wake), d.wake + MIN).next.find((x) => x.kind === 'NAP')
+    const p = learned(upTo(d.wake), d.wake + MIN).find((x) => x.kind === 'NAP')
     if (p && d.naps[0]) firstNap.push(Math.abs(p.at - d.naps[0].s) / MIN)
     const lastEnd = d.naps.at(-1)?.e ?? d.wake
-    const b = predict(upTo(lastEnd), lastEnd + MIN).next.find((x) => x.kind === 'BED_TIME')
+    const b = learned(upTo(lastEnd), lastEnd + MIN).find((x) => x.kind === 'BED_TIME')
     if (b) bed.push(Math.abs(b.at - d.bed!) / MIN)
   }
   const mae = (v: number[]) => (v.length ? Math.round(v.reduce((a, b) => a + b, 0) / v.length) : null)

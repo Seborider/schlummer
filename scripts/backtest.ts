@@ -2,7 +2,7 @@
 // Usage: node scripts/backtest.ts [file.csv] [--alpha]
 import { readFileSync } from 'node:fs'
 import { checkHeader, localMinutes, ms, parseCsv, validateRow } from '../src/lib/csv.ts'
-import { buildDays, predict, type Day, type Ev } from '../src/lib/predict.ts'
+import { buildDays, predict as predictFull, type Day, type Ev } from '../src/lib/predict.ts'
 import { fixturePath } from '../test/helpers.ts'
 
 const file = process.argv.slice(2).find((a) => !a.startsWith('--')) ?? fixturePath
@@ -15,6 +15,8 @@ const MIN = 60_000
 const complete = (d: Day) => d.bed !== null && d.naps.every((n) => n.e !== null)
 const midnight = (d: Day) => d.wake - localMinutes(d.wakeTs) * MIN
 const upTo = (t: number) => events.filter((e) => ms(e.start) <= t)
+// Only learned predictions count: estimates are a display fallback.
+const predict = (ev: Ev[], t: number, a?: number) => { const p = predictFull(ev, t, a); return p.estimate ? { ...p, next: [] } : p }
 
 type Errs = Record<string, number[]>
 export function run(alpha: number | undefined, dayFilter: (d: Day, i: number, all: Day[]) => boolean) {

@@ -1,6 +1,6 @@
 // Explainable sleep prediction: weighted medians of wake windows per position in the day,
 // for the current nap count ("regime"), recent days weighted more. Pure: no I/O.
-import { flagAll, localMinutes, ms } from './csv.ts'
+import { flagAll, formatLocal, localMinutes, ms, offsetOf } from './csv.ts'
 
 export type Ev = { start: string; end: string | null; category: string }
 export type Next = { kind: 'NAP' | 'BED_TIME'; at: number; windowStart: number; windowEnd: number; expectedEnd?: number }
@@ -9,6 +9,10 @@ export type Prediction = {
   regime: number
   next: Next[]
   basis: string
+  /** Not learned from today's regime: a fallback from all history (never shown as a learned prediction). */
+  estimate?: true
+  /** Estimated wake-up when none is logged today; the ring starts there. */
+  wakeAt?: number
 }
 
 const H = 3600_000
@@ -70,8 +74,8 @@ export function regimeOf(days: Day[]): number {
 
 type Stats = { ww: [number, number][][]; dur: [number, number][][]; bedClock: [number, number][] }
 
-function stats(days: Day[], n: number, ref: number): Stats {
-  const done = days.filter(complete).filter((d) => ref - d.wake < LOOKBACK_DAYS * DAY)
+function stats(days: Day[], n: number, ref: number, lookback: number): Stats {
+  const done = days.filter(complete).filter((d) => ref - d.wake < lookback * DAY)
   const same = done.filter((d) => d.naps.length === n).slice(-SAMPLE_DAYS)
   const ww: [number, number][][] = Array.from({ length: n + 1 }, () => [])
   const dur: [number, number][][] = Array.from({ length: n }, () => [])
@@ -89,10 +93,10 @@ function stats(days: Day[], n: number, ref: number): Stats {
 }
 
 /** Stats for n naps; during a nap-count transition borrow the nearest regime that has recent days. */
-function statsNear(past: Day[], n: number, ref: number): Stats | null {
+function statsNear(past: Day[], n: number, ref: number, lookback: number): Stats | null {
   for (const m of [n, n - 1, n + 1, n - 2, n + 2, n - 3, n + 3]) {
     if (m < 0) continue
-    const s = stats(past, m, ref)
+    const s = stats(past, m, ref, lookback)
     if (!s.ww[0].length) continue
     if (m === n) return s
     return {
@@ -107,20 +111,50 @@ function statsNear(past: Day[], n: number, ref: number): Stats | null {
 const fmtDur = (x: number) => `${Math.floor(x / H)}h${String(Math.round((x % H) / 60000)).padStart(2, '0')}`
 
 export function predict(all: Ev[], now: number, alpha = BED_ALPHA): Prediction {
-  const recent = all.filter((e) => ms(e.start) <= now && now - ms(e.start) < (LOOKBACK_DAYS + 2) * DAY)
+  const upto = all.filter((e) => ms(e.start) <= now)
+  const recent = upto.filter((e) => now - ms(e.start) < (LOOKBACK_DAYS + 2) * DAY)
   const flagged = flagAll(recent)
   const days = buildDays(recent.filter((e) => !flagged.has(e)))
-  const today = days.at(-1)
   const empty = (state: Prediction['state'], basis: string): Prediction => ({ state, regime: regimeOf(days), next: [], basis })
-  if (!today || now - today.wake > 20 * H) return empty('unknown', 'Noch kein Aufwachen heute eingetragen')
-  if (today.bed !== null) return empty('night', 'Nachtschlaf')
+  const fresh = (d: Day | undefined): d is Day => !!d && now - d.wake <= 20 * H
+  // A flagged wake-up (e.g. 12:30) is left out of learning, but it still starts today.
+  const raw = buildDays(recent).at(-1)
+  const today = fresh(days.at(-1)) ? days.at(-1) : fresh(raw) ? raw : undefined
+  if (today && today.bed !== null) return empty('night', 'Nachtschlaf')
+  if (today && today === days.at(-1)) {
+    const learned = forecast(today, days.slice(0, -1), now, alpha, LOOKBACK_DAYS)
+    if (learned) return learned
+  }
 
-  const past = days.slice(0, -1)
+  // Fallback ("Schätzung"): the last complete days of all history, whatever their age.
+  const flaggedAll = flagAll(upto)
+  const hist = buildDays(upto.filter((e) => !flaggedAll.has(e)))
+  let anchor = today
+  if (!anchor) {
+    // No wake-up today: anchor at the typical wake-up clock time. ponytail: off by an hour on DST-switch days.
+    const done = hist.filter(complete).slice(-SAMPLE_DAYS)
+    if (!done.length) return empty('unknown', 'Noch zu wenig Verlauf')
+    const off = offsetOf(done.at(-1)!.wakeTs)
+    const midnight = Math.floor((now + off * 60000) / DAY) * DAY - off * 60000
+    const wake = midnight + wq(done.map((d) => [localMinutes(d.wakeTs), weight(now, d.wake)]), 0.5) * 60000
+    // Late in an unlogged day an estimate for it is useless.
+    if (now - wake > 14 * H) return empty('unknown', 'Noch kein Aufwachen heute eingetragen')
+    anchor = { wake, wakeTs: formatLocal(wake, off), naps: [], bed: null, bedTs: null }
+  }
+  const a = anchor
+  const est = forecast(a, hist.filter((d) => d.wake < a.wake), now, alpha, Infinity)
+  // A logged day stays a day (or a running nap) even with nothing to learn from yet.
+  if (!est) return empty(!today ? 'unknown' : today.naps.some((n) => n.e === null) ? 'nap' : 'day', 'Noch zu wenig Verlauf')
+  return { ...est, estimate: true, basis: `Schätzung · ${est.basis}`, ...(today ? {} : { state: 'unknown' as const, wakeAt: a.wake }) }
+}
+
+/** Learned forecast for today from past days within `lookback` days; null without usable history. */
+function forecast(today: Day, past: Day[], now: number, alpha: number, lookback: number): Prediction | null {
   const done = today.naps.filter((n) => n.e !== null).length
   const running = today.naps.find((n) => n.e === null)
   const n = Math.max(regimeOf(past), done + (running ? 1 : 0))
-  const st = statsNear(past, n, now)
-  if (!st) return empty('unknown', 'Zu wenig Verlauf für eine Vorhersage')
+  const st = statsNear(past, n, now, lookback)
+  if (!st) return null
 
   const med = (s: [number, number][], q = 0.5) => wq(s, q)
   const next: Next[] = []
