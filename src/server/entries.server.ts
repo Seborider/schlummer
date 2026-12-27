@@ -18,7 +18,32 @@ export const runningEntry = (db: Db, childId: number) =>
 
 export function predictionFor(db: Db, childId: number, now = Date.now()) {
   // A year of history: the "Schätzung" fallback needs days older than the 28-day window.
-  return predict(entriesBetween(db, childId, now - 400 * DAY, now + 1), now)
+  const ev = entriesBetween(db, childId, now - 400 * DAY, now + 1)
+  const p = predict(ev, now)
+  // Each predicted nap gets its slot in today's day (0 = first nap); skipped slots are left out.
+  const wake = ev.findLast((e) => e.category === 'WOKE_UP' && now - e.start_ms < 20 * 3600_000)
+  if (!wake || p.state === 'night') return p
+  const skipped = skipsFor(db, childId, wake.start)
+  let slot = ev.filter((e) => e.category === 'NAP' && e.start_ms >= wake.start_ms).length
+  const next = p.next.map((n) => (n.kind === 'NAP' ? { ...n, slot: slot++ } : n)).filter((n) => !('slot' in n) || !skipped.includes(n.slot!))
+  return { ...p, next }
+}
+
+// Skipped naps live in the key/value settings table (no schema change), keyed by the day's wake-up.
+const skipKey = (childId: number, wakeStart: string) => `skip:${childId}:${wakeStart}`
+export function skipsFor(db: Db, childId: number, wakeStart: string): number[] {
+  const v = db.prepare('SELECT value FROM settings WHERE key = ?').get(skipKey(childId, wakeStart)) as { value: string } | undefined
+  return v ? JSON.parse(v.value) : []
+}
+/** Skip (or, with undo, restore) nap slot `slot` of the day that began with the latest wake-up. */
+export function skipNap(db: Db, childId: number, slot: number, undo = false, now = Date.now()) {
+  const wake = entriesBetween(db, childId, now - 20 * 3600_000, now + 1).findLast((e) => e.category === 'WOKE_UP')
+  if (!wake) throw new Error('Heute ist noch kein Aufwachen eingetragen')
+  const set = new Set(skipsFor(db, childId, wake.start))
+  if (undo) set.delete(slot)
+  else set.add(slot)
+  db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value')
+    .run(skipKey(childId, wake.start), JSON.stringify([...set]))
 }
 
 function friendly(e: unknown): never {

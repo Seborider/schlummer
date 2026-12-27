@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import { DayArc } from '../../components/DayArc.tsx'
 import { Chevron } from '../../components/icons.tsx'
 import { useAction } from '../../components/useAction.ts'
-import { getHome, logEvent, startTimer, stopTimer } from '../../fns.ts'
+import { getHome, logEvent, skipNapFn, startTimer, stopTimer } from '../../fns.ts'
 import type { Category } from '../../lib/csv.ts'
 import { addDays, clock, dur, greeting, localDate, localTs, nowTs, shortDay, toInput, wall } from '../../lib/time.ts'
 
@@ -59,7 +59,8 @@ function Home() {
   const now = useLiveData(isToday)
   const { run, error, busy } = useAction()
   const [offer, setOffer] = useState<number | null>(null)
-  useEffect(() => setOffer(null), [tag])
+  const [chosen, setChosen] = useState<number | null>(null) // slot of a tapped suggested nap
+  useEffect(() => { setOffer(null); setChosen(null) }, [tag])
 
   // Navigating past today is impossible: a future or current date means "today".
   useEffect(() => { if (tag && tag >= today) nav({ to: '/', search: {}, replace: true }) }, [tag, today, nav])
@@ -78,7 +79,9 @@ function Home() {
   const night = bed ? of('NIGHT_WAKING').filter((e) => e.start_ms > bed.start_ms && e.start_ms < nightEnd) : []
   const naps = dayNaps.map((e) => ({ id: e.id, s: e.start_ms, e: e.end_ms, label: e.end_ms === null ? `seit ${wall(e.start)}` : `Nickerchen ${wall(e.start)}–${wall(e.end!)}` }))
   const napTotal = dayNaps.reduce((sum, e) => sum + ((e.end_ms ?? now) - e.start_ms), 0)
-  const predictedNaps = isToday ? p.next.filter((n) => n.kind === 'NAP').map((n) => ({ s: n.at, e: n.expectedEnd ?? n.at + HOUR })) : []
+  // Only suggestions of a day with a logged wake-up carry a slot, and only those can be skipped.
+  const predictedNaps = isToday ? p.next.filter((n) => n.kind === 'NAP').map((n) => ({ s: n.at, e: n.expectedEnd ?? n.at + HOUR, slot: wake && 'slot' in n ? (n.slot as number) : undefined })) : []
+  const chosenNap = chosen === null ? undefined : predictedNaps.find((n) => n.slot === chosen)
   const next = p.next[0]
 
   let lead: string, count: string, sub: string | null = null, sub2: string | null = null
@@ -127,16 +130,20 @@ function Home() {
   const zurueck = isToday ? 'heute' : day
   const at = (ms: number) => toInput(localTs(ms))
   function edit(kategorie: Category, id?: number) {
-    setOffer(null)
+    setOffer(null); setChosen(null)
     if (id) return nav({ to: '/eintrag', search: { id, zurueck } })
     const fallback = kategorie === 'WOKE_UP' ? `${day}T07:00` : `${day}T19:30`
     const start = isToday ? at(Math.min(now, kategorie === 'BED_TIME' ? (predictedBed?.at ?? now) : now)) : fallback
     nav({ to: '/eintrag', search: { kategorie, start, zurueck } })
   }
   function onEmpty(t: number) {
+    setChosen(null)
     if (isToday && t > now) return setOffer(null)
     setOffer(offer === t ? null : t)
   }
+  const onPredicted = (slot: number) => { setOffer(null); setChosen(chosen === slot ? null : slot) }
+  const skip = (slot: number) => run(() => skipNapFn({ data: { slot } }), () => setChosen(null),
+    { text: 'Nickerchen übersprungen', undo: () => skipNapFn({ data: { slot, undo: true } }) })
   const addNap = (t: number) => nav({ to: '/eintrag', search: { kategorie: 'NAP', start: at(t), end: at(Math.min(t + 30 * 60_000, isToday ? now : Infinity)), zurueck } })
 
   return (
@@ -153,10 +160,16 @@ function Home() {
           night={night.map((e) => ({ id: e.id, s: e.start_ms, label: `Nachts wach um ${wall(e.start)}` }))}
           wake={{ id: wake?.id, at: wake?.start_ms ?? (isToday ? p.wakeAt ?? null : null), label: wake ? wall(wake.start) : isToday && p.wakeAt ? clock(p.wakeAt) : null, predicted: !wake }}
           bed={{ id: bed?.id, at: bed?.start_ms ?? predictedBed?.at ?? null, label: bed ? wall(bed.start) : predictedBed ? clock(predictedBed.at) : null, predicted: !bed }}
-          offer={offer} onEdit={edit} onEmpty={onEmpty}
+          offer={offer} onEdit={edit} onEmpty={onEmpty} onPredicted={onPredicted}
         />
         <div className="arc-center" aria-live="polite">
-          {offer !== null ? (
+          {chosenNap ? (
+            <>
+              <div className="lead">Vorschlag: Nickerchen um</div>
+              <div className="count">{clock(chosenNap.s)}</div>
+              <div className="sub">Findet nicht statt? Überspringen.</div>
+            </>
+          ) : offer !== null ? (
             <>
               <div className="lead">Neues Nickerchen ab</div>
               <div className="count">{clock(offer)}</div>
@@ -174,7 +187,12 @@ function Home() {
       </div>
 
       <div className="actions">
-        {offer !== null ? (
+        {chosenNap ? (
+          <>
+            <button className="ghost" onClick={() => setChosen(null)}>Abbrechen</button>
+            <button disabled={busy} onClick={() => skip(chosenNap.slot!)}>Überspringen</button>
+          </>
+        ) : offer !== null ? (
           <button onClick={() => addNap(offer)}>Nickerchen hier eintragen</button>
         ) : !isToday ? (
           <button className="ghost" onClick={() => nav({ to: '/', search: {} })}>Zu heute</button>

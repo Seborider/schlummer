@@ -16,7 +16,7 @@ type Props = {
   /** null on past days: no "now" dot, no live fill. */
   now: number | null
   naps: Nap[]
-  predicted: { s: number; e: number }[]
+  predicted: { s: number; e: number; slot?: number }[]
   /** Predicted naps are a fallback estimate: drawn fainter. */
   estimate?: boolean
   night: { id: number; s: number; label: string }[]
@@ -25,6 +25,7 @@ type Props = {
   offer: number | null
   onEdit: (category: Category, id?: number) => void
   onEmpty: (at: number) => void
+  onPredicted: (slot: number) => void
 }
 
 // A 24-hour dial: 12:00 on top, 06:00 left, 18:00 right; the open gap at the bottom is 21:00–03:00.
@@ -64,7 +65,7 @@ function Hit({ label, onAct, children }: { label: string; onAct: () => void; chi
   )
 }
 
-export function DayArc({ midnight, start, now, naps, predicted, estimate, night, wake, bed, offer, onEdit, onEmpty }: Props) {
+export function DayArc({ midnight, start, now, naps, predicted, estimate, night, wake, bed, offer, onEdit, onEmpty, onPredicted }: Props) {
   const ang = (t: number) => clockAngle(t, midnight)
   const label = (deg: number, text: string, key: string, fill = 'var(--lilac)', r = R + W / 2 + 10) => {
     const [px, y] = pt(deg, r)
@@ -80,9 +81,9 @@ export function DayArc({ midnight, start, now, naps, predicted, estimate, night,
   // Time labels outside the ring. Recorded naps first, then predictions; a label that would touch
   // an earlier one or a wake/bed marker is left out. ponytail: clock() uses the device's timezone.
   const MIN_GAP = 14
-  // The sunrise marker always sits at the ring's bottom-left end, its time underneath (a fixed visual anchor).
+  // Sunrise and sunset markers always sit at the ring's two bottom ends, their times underneath (fixed visual anchors).
   const wAng = -SPAN / 2
-  const bAng = bed.at === null ? SPAN / 2 : norm(ang(bed.at))
+  const bAng = SPAN / 2
   const taken: number[] = []
   const texts: ReactNode[] = []
   const put = (deg: number, text: string, key: string, fill?: string, r?: number) => {
@@ -91,9 +92,7 @@ export function DayArc({ midnight, start, now, naps, predicted, estimate, night,
     texts.push(label(deg, text, key, fill, r))
     return true
   }
-  // Bedtime first: outside its marker circle (r 19), like the nap times.
-  taken.push(wAng)
-  if (bed.label) put(bAng, bed.label, 'bed', 'var(--ember)', R + 30)
+  taken.push(wAng, bAng)
   for (const n of naps) {
     const a1 = ang(n.s), a2 = n.e === null ? a1 : ang(n.e)
     put(a1, clock(n.s), `r1${n.id}`)
@@ -124,7 +123,7 @@ export function DayArc({ midnight, start, now, naps, predicted, estimate, night,
       <Hit label={m.id ? `${name} um ${m.label} bearbeiten` : `${cat === 'WOKE_UP' ? 'Aufwachen' : 'Schlafenszeit'} eintragen`} onAct={() => onEdit(cat, m.id)}>
         <circle cx={x} cy={y} r="19" fill="var(--night)" stroke={color} strokeWidth="2.5" strokeDasharray={m.predicted ? '0 5.5' : undefined} strokeLinecap="round" />
         <svg x={x - 11} y={y - 12} width="22" height="22" style={{ color }}>{cat === 'WOKE_UP' ? <Dawn size={22} /> : <Dusk size={22} />}</svg>
-        {cat === 'WOKE_UP' && m.label && <text x={x} y={y + 36} textAnchor="middle" fill={color} fontSize="12" fontWeight="600" className="num">{m.label}</text>}
+        {m.label && <text x={x} y={y + 36} textAnchor="middle" fill={color} fontSize="12" fontWeight="600" className="num">{m.label}</text>}
         <circle cx={x} cy={y} r={HIT_R + 3} fill="transparent" className="hit-area" />
       </Hit>
     )
@@ -152,11 +151,14 @@ export function DayArc({ midnight, start, now, naps, predicted, estimate, night,
       {predicted.map((p, i) => {
         const a1 = ang(p.s), a2 = Math.max(ang(p.e), a1 + 4)
         const [mx, my] = pt((a1 + a2) / 2, R)
-        return (
-          <g key={`p${i}`} pointerEvents="none" opacity={estimate ? 0.6 : 1}>
+        const body = (
+          <g opacity={estimate ? 0.6 : 1}>
             <path d={capsule(a1, a2)} fill="var(--capsule)" stroke="var(--lilac)" strokeWidth="2.2" strokeDasharray="0 6" strokeLinecap="round" />
-            <svg x={mx - 11} y={my - 11} width="22" height="22" style={{ color: 'var(--lilac)' }}><NapMoon /></svg>
+            <svg x={mx - 11} y={my - 11} width="22" height="22" style={{ color: 'var(--lilac)' }} pointerEvents="none"><NapMoon /></svg>
           </g>
+        )
+        return p.slot === undefined ? <g key={`p${i}`} pointerEvents="none">{body}</g> : (
+          <Hit key={`p${i}`} label={`Vorgeschlagenes Nickerchen um ${clock(p.s)}`} onAct={() => onPredicted(p.slot!)}>{body}</Hit>
         )
       })}
 

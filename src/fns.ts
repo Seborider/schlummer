@@ -5,7 +5,7 @@ import { CATEGORIES, COLUMNS, isLocalTs, type Category, type Row } from './lib/c
 import { importCsv } from './lib/db.ts'
 import { clearSessionCookie, currentUser, hashPw, newToken, requireUser, setSessionCookie, throttle, verifyPw } from './server/auth.server.ts'
 import { getDb } from './server/db.server.ts'
-import { deleteEntry, entriesBetween, predictionFor, runningEntry, saveEntry, stopRunning, type EntryInput } from './server/entries.server.ts'
+import { deleteEntry, entriesBetween, predictionFor, runningEntry, saveEntry, skipNap, stopRunning, type EntryInput } from './server/entries.server.ts'
 import { saveSubscription, sendToHousehold, vapidPublicKey } from './server/push.server.ts'
 import { statsFor } from './server/stats.server.ts'
 
@@ -111,6 +111,13 @@ export const logEvent = createServerFn({ method: 'POST' })
     // Morning wake-up ends a running night-waking timer.
     if (data.category === 'WOKE_UP' && runningEntry(db, u.child_id)?.category === 'NIGHT_WAKING') stopRunning(db, u.child_id, data.at)
     saveEntry(db, u.child_id, { category: data.category, start: data.at, end: null })
+  })
+
+export const skipNapFn = createServerFn({ method: 'POST' })
+  .validator((d: unknown) => ({ slot: Math.min(20, Math.max(0, Math.trunc(num(obj(d).slot, 'slot')))), undo: obj(d).undo === true }))
+  .handler(({ data }) => {
+    const u = requireUser()
+    skipNap(getDb(), u.child_id, data.slot, data.undo)
   })
 
 // --- entries ---

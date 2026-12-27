@@ -30,6 +30,8 @@
 }
 
 * { box-sizing: border-box; }
+html { scrollbar-width: none; }
+html::-webkit-scrollbar { display: none; }
 body { margin: 0; min-height: 100dvh; background: linear-gradient(180deg, var(--night) 0%, var(--night-2) 100%) fixed; }
 
 /* A still star field: two layers of tiny dots. */
@@ -56,7 +58,7 @@ main {
   position: relative;
   max-width: 576px;
   margin: 0 auto;
-  padding: max(env(safe-area-inset-top), 16px) 20px calc(120px + env(safe-area-inset-bottom));
+  padding: calc(env(safe-area-inset-top) + 16px) 20px calc(120px + env(safe-area-inset-bottom));
 }
 
 h1 { font-size: var(--fs-l); font-weight: 650; margin: 8px 0 20px; letter-spacing: -0.01em; }
@@ -135,7 +137,7 @@ input[type='file'] { padding: 8px; }
 
 /* Home: the day arc is the one bold element */
 /* Horizontal swipes change the day; vertical scrolling stays with the browser. */
-.home { touch-action: pan-y; min-height: calc(100dvh - 136px - env(safe-area-inset-bottom)); }
+.home { touch-action: pan-y; min-height: calc(100dvh - 136px - env(safe-area-inset-top) - env(safe-area-inset-bottom)); }
 .daynav { display: flex; align-items: center; justify-content: space-between; height: 44px; max-width: 288px; margin: 0 auto; }
 .daynav .day { font-weight: 600; font-variant-numeric: tabular-nums; }
 .arc-wrap { position: relative; width: min(100%, 408px); margin: 8px auto 0; aspect-ratio: 1 / 1; }
