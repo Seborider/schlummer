@@ -2,7 +2,7 @@
 // Recorded data is solid; predictions are dotted outlines. Every mark is a ≥44 px tap target.
 import type { KeyboardEvent, MouseEvent, ReactNode } from 'react'
 import type { Category } from '../lib/csv.ts'
-import { clock, clockAngle } from '../lib/time.ts'
+import { clock, clockAngle, dur } from '../lib/time.ts'
 import { Dawn, Dusk, NapMoon } from './icons.tsx'
 
 type Nap = { id: number; s: number; e: number | null; label: string }
@@ -95,8 +95,12 @@ export function DayArc({ midnight, start, now, naps, predicted, estimate, night,
   taken.push(wAng, bAng)
   for (const n of naps) {
     const a1 = ang(n.s), a2 = n.e === null ? a1 : ang(n.e)
-    put(a1, clock(n.s), `r1${n.id}`)
-    if (n.e !== null) put(a2, clock(n.e), `r2${n.id}`)
+    // A short nap's two times would touch: one label "start–end" at its middle instead.
+    if (n.e !== null && a2 - a1 < MIN_GAP) put((a1 + a2) / 2, `${clock(n.s)}–${clock(n.e)}`, `r${n.id}`)
+    else {
+      put(a1, clock(n.s), `r1${n.id}`)
+      if (n.e !== null) put(a2, clock(n.e), `r2${n.id}`)
+    }
   }
   predicted.forEach((p, i) => {
     const a1 = ang(p.s), a2 = Math.max(ang(p.e), a1 + 4)
@@ -132,14 +136,15 @@ export function DayArc({ midnight, start, now, naps, predicted, estimate, night,
   return (
     <svg viewBox="0 0 300 300" role="group" aria-label="Tagesverlauf (24 Stunden, 12 Uhr oben)">
       <path d={arc(-SPAN / 2, SPAN / 2)} stroke="var(--ring)" strokeWidth={W} strokeLinecap="round" fill="none" />
-      {/* Clock face: ticks every 3 hours, only 12 labelled (6 and 18 would collide with the centre text). */}
+      {/* Clock face: ticks every 3 hours, only 12 labelled (6 and 18 would collide with the centre text);
+          the 12 gives way to a nap duration next to it. */}
       {[3, 6, 9, 12, 15, 18, 21].map((h) => {
         const deg = (h * 60 - 720) * DEG_PER_MIN
         const [x1, y1] = pt(deg, R - W / 2 + 2), [x2, y2] = pt(deg, R - W / 2 + 6), [tx, ty] = pt(deg, R - W / 2 - 9)
         return (
           <g key={h} pointerEvents="none" opacity="0.55">
             <line x1={x1} y1={y1} x2={x2} y2={y2} stroke="var(--mist)" strokeWidth="1.5" strokeLinecap="round" />
-            {h === 12 && <text x={tx} y={ty + 3.5} textAnchor="middle" fill="var(--mist)" fontSize="10" className="num">{h}</text>}
+            {h === 12 && !naps.some((n) => n.e !== null && Math.abs((ang(n.s) + ang(n.e)) / 2) < 28) && <text x={tx} y={ty + 3.5} textAnchor="middle" fill="var(--mist)" fontSize="10" className="num">{h}</text>}
           </g>
         )
       })}
@@ -175,6 +180,11 @@ export function DayArc({ midnight, start, now, naps, predicted, estimate, night,
             {(n.e === null || a2 - a1 > 12) && (
               <svg x={ix - 9} y={iy - 9} width="18" height="18" style={{ color: n.e === null ? 'var(--lilac)' : 'var(--night)' }}><NapMoon size={18} /></svg>
             )}
+            {n.e !== null && (() => {
+              // The finished nap's duration, just inside the ring at its middle.
+              const [tx, ty] = pt((a1 + a2) / 2, R - W / 2 - 17)
+              return <text x={tx} y={ty + 4} textAnchor="middle" fill="var(--mist)" fontSize="11" fontWeight="600" className="num" pointerEvents="none">{dur(n.e - n.s)}</text>
+            })()}
             <path d={capsule(a1 - pad, a2 + pad, HIT)} fill="transparent" className="hit-area" />
           </Hit>
         )
