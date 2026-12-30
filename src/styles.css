@@ -137,8 +137,8 @@ input[type='file'] { padding: 8px; }
 
 /* Home: the day arc is the one bold element */
 /* Horizontal swipes change the day; vertical scrolling stays with the browser. */
-.home { touch-action: pan-y; min-height: calc(100dvh - 136px - env(safe-area-inset-top) - env(safe-area-inset-bottom)); }
-.daynav { display: flex; align-items: center; justify-content: space-between; height: 44px; max-width: 288px; margin: 0 auto; }
+.home { touch-action: pan-y; display: flex; flex-direction: column; justify-content: center; min-height: calc(100dvh - 136px - env(safe-area-inset-top) - env(safe-area-inset-bottom)); }
+.daynav { display: flex; align-items: center; justify-content: space-between; height: 44px; width: 100%; max-width: 288px; margin: 0 auto; }
 .daynav .day { font-weight: 600; font-variant-numeric: tabular-nums; }
 .arc-wrap { position: relative; width: min(100%, 408px); margin: 8px auto 0; aspect-ratio: 1 / 1; }
 .arc-wrap svg { width: 100%; height: 100%; overflow: visible; }
