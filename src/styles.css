@@ -200,3 +200,17 @@ input[type='file'] { padding: 8px; }
 .token { word-break: break-all; font-size: var(--fs-s); background: rgb(255 255 255 / 0.06); padding: 12px; border-radius: var(--r-sheet); user-select: all; }
 
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+
+/* Date + two time wheels (entry form). */
+.dtw { display: flex; align-items: center; gap: 12px; }
+.dtw input[type='date'] { width: auto; flex: 0 0 auto; min-height: 0; padding: 6px 12px; font-size: var(--fs-s); color: var(--mist); }
+.wheels { flex: 1; display: flex; align-items: center; justify-content: center; gap: 4px; font-size: 18px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.wheel {
+  height: 132px; width: 52px; overflow-y: scroll; scroll-snap-type: y mandatory; scrollbar-width: none;
+  padding: 44px 0; text-align: center; border-radius: var(--r-sheet);
+  background: linear-gradient(transparent 44px, rgb(255 255 255 / 0.08) 44px, rgb(255 255 255 / 0.08) 88px, transparent 88px);
+  mask-image: linear-gradient(transparent, #000 30%, #000 70%, transparent); -webkit-mask-image: linear-gradient(transparent, #000 30%, #000 70%, transparent);
+}
+.wheel::-webkit-scrollbar { display: none; }
+.wheel > div { height: 44px; line-height: 44px; scroll-snap-align: center; color: var(--mist); }
+.wheel > div.on { color: var(--ink); }

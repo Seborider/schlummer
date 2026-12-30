@@ -3,7 +3,10 @@ import { useState } from 'react'
 import { restoreInput, useAction } from '../../components/useAction.ts'
 import { deleteEntryFn, getEntry, saveEntryFn } from '../../fns.ts'
 import type { Category } from '../../lib/csv.ts'
-import { CATEGORY_LABEL, fromInput, nowTs, toInput } from '../../lib/time.ts'
+import { CATEGORY_LABEL, fromInput, localTs, nowTs, toInput } from '../../lib/time.ts'
+import { DateTimeWheel } from '../../components/TimeWheel.tsx'
+
+const plusMin = (v: string, min: number) => toInput(localTs(new Date(v).getTime() + min * 60_000))
 
 /** Prefill from a tap on the ring: kategorie, start/end as datetime-local, zurueck = day to return to. */
 const PICKABLE: Category[] = ['NAP', 'BED_TIME', 'WOKE_UP', 'NIGHT_WAKING']
@@ -56,6 +59,12 @@ function EntryForm() {
     run(() => saveEntryFn({ data: { id: entry?.id, category, start: startTs, end: endTs, fields: f } }), back, { text: 'Gespeichert' })
   }
 
+  const startLabel = category === 'WOKE_UP' ? 'Uhrzeit' : category === 'BED_TIME' ? 'Ins Bett gelegt um' : 'Start'
+  // A new start date moves the end along by the same number of days.
+  function changeStart(v: string) {
+    if (end && v.slice(0, 10) !== start.slice(0, 10)) setEnd(plusMin(end, (Date.parse(v.slice(0, 10)) - Date.parse(start.slice(0, 10))) / 60_000))
+    setStart(v)
+  }
   const endLabel = category === 'BED_TIME' ? 'Eingeschlafen um (optional)' : category === 'NAP' || category === 'NIGHT_WAKING' ? 'Ende (leer lassen, solange es läuft)' : 'Ende'
   const fieldInput = (k: keyof typeof fields, label: string) => (
     <div>
@@ -72,12 +81,19 @@ function EntryForm() {
           <button type="button" key={c} aria-pressed={category === c} onClick={() => setCategory(c)}>{CATEGORY_LABEL[c]}</button>
         ))}
       </div>
-      <label htmlFor="start">{category === 'WOKE_UP' ? 'Uhrzeit' : category === 'BED_TIME' ? 'Ins Bett gelegt um' : 'Start'}</label>
-      <input id="start" type="datetime-local" required value={start} onChange={(e) => setStart(e.target.value)} />
+      <label htmlFor="start">{startLabel}</label>
+      <DateTimeWheel id="start" label={startLabel} value={start} onChange={changeStart} />
       {category !== 'WOKE_UP' && (
         <>
           <label htmlFor="end">{endLabel}</label>
-          <input id="end" type="datetime-local" value={end} onChange={(e) => setEnd(e.target.value)} />
+          {end ? (
+            <>
+              <DateTimeWheel id="end" label="Ende" value={end} onChange={setEnd} />
+              <button type="button" className="quiet" onClick={() => setEnd('')}>Ende entfernen</button>
+            </>
+          ) : (
+            <button type="button" id="end" className="ghost" onClick={() => setEnd(plusMin(start, 30))}>Ende eintragen</button>
+          )}
         </>
       )}
       {category === 'NAP' && <div className="row2">{fieldInput('numberOfPauses', 'Unterbrechungen')}{fieldInput('pausedMinutes', 'Davon wach (Min.)')}</div>}
