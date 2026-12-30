@@ -8,6 +8,8 @@ export type Prediction = {
   state: 'day' | 'night' | 'nap' | 'unknown'
   regime: number
   next: Next[]
+  /** While a nap runs: when it is expected to end (never before now). */
+  napEnd?: number
   basis: string
   /** Not learned from today's regime: a fallback from all history (never shown as a learned prediction). */
   estimate?: true
@@ -160,11 +162,13 @@ function forecast(today: Day, past: Day[], now: number, alpha: number, lookback:
   const next: Next[] = []
   let lastEnd: number
   let lastSpread: [number, number] = [0, 0] // accumulated uncertainty of earlier predicted events
+  let napEnd: number | undefined
   if (running) {
     const i = today.naps.indexOf(running)
     const d: [number, number][] = st.dur[i]?.length ? st.dur[i] : st.dur.flat().length ? st.dur.flat() : [[H, 1]]
     lastEnd = Math.max(now, running.s + med(d))
     lastSpread = [running.s + med(d, 0.25) - lastEnd, running.s + med(d, 0.75) - lastEnd]
+    napEnd = lastEnd
   } else lastEnd = today.naps.length ? today.naps.at(-1)!.e! : today.wake
 
   for (let i = done + (running ? 1 : 0); i < n; i++) {
@@ -189,6 +193,7 @@ function forecast(today: Day, past: Day[], now: number, alpha: number, lookback:
   return {
     state: running ? 'nap' : 'day',
     regime: n,
+    ...(napEnd ? { napEnd: r(napEnd) } : {}),
     next: next.map((x) => ({ ...x, at: r(x.at), windowStart: r(x.windowStart), windowEnd: r(x.windowEnd), ...(x.expectedEnd ? { expectedEnd: r(x.expectedEnd) } : {}) })),
     basis: `${n} Nickerchen/Tag · typisches Wachfenster ${fmtDur(med(ww))} (gewichteter Median der letzten ${ww.length} Tage)`,
   }

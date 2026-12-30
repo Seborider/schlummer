@@ -38,6 +38,8 @@ test('woke up later: windows shift, running nap and night state', () => {
   const p = predict([...days, wake, nap], t('12:45'))
   assert.equal(p.state, 'nap')
   assert.deepEqual(p.next.map((n) => n.kind), ['BED_TIME'])
+  assert.equal(fmt(p.napEnd!), '14:00') // typical 1h 30m
+  assert.equal(predict([...days, wake, nap], t('14:20')).napEnd, t('14:20')) // overdue: never before now
   const bed = { start: '2026-03-15T19:10:00.000+01:00', end: '2026-03-15T19:10:00.000+01:00', category: 'BED_TIME' }
   assert.equal(predict([...days, wake, { ...nap, end: '2026-03-15T14:00:00.000+01:00' }, bed], t('20:00')).state, 'night')
 })

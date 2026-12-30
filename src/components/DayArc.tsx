@@ -23,6 +23,8 @@ type Props = {
   wake: Marker
   bed: Marker
   offer: number | null
+  /** Expected end of the running nap: drawn dotted from now on. */
+  napEnd: number | null
   onEdit: (category: Category, id?: number) => void
   onEmpty: (at: number) => void
   onPredicted: (slot: number) => void
@@ -65,7 +67,7 @@ function Hit({ label, onAct, children }: { label: string; onAct: () => void; chi
   )
 }
 
-export function DayArc({ midnight, start, now, naps, predicted, estimate, night, wake, bed, offer, onEdit, onEmpty, onPredicted }: Props) {
+export function DayArc({ midnight, start, now, naps, predicted, estimate, night, wake, bed, offer, napEnd, onEdit, onEmpty, onPredicted }: Props) {
   const ang = (t: number) => clockAngle(t, midnight)
   const label = (deg: number, text: string, key: string, fill = 'var(--lilac)', r = R + W / 2 + 10) => {
     const [px, y] = pt(deg, r)
@@ -102,6 +104,7 @@ export function DayArc({ midnight, start, now, naps, predicted, estimate, night,
       if (n.e !== null) put(a2, clock(n.e), `r2${n.id}`)
     }
   }
+  if (napEnd !== null && now !== null && napEnd > now + 60_000) put(ang(napEnd), clock(napEnd), 'napEnd')
   predicted.forEach((p, i) => {
     const a1 = ang(p.s), a2 = Math.max(ang(p.e), a1 + 4)
     put(a1, clock(p.s), `l1${i}`)
@@ -167,6 +170,10 @@ export function DayArc({ midnight, start, now, naps, predicted, estimate, night,
         )
       })}
 
+      {napEnd !== null && now !== null && napEnd > now + 60_000 && (
+        <path d={capsule(ang(now), Math.max(ang(napEnd), ang(now) + 4))} fill="var(--capsule)" stroke="var(--lilac)" strokeWidth="2.2"
+          strokeDasharray="0 6" strokeLinecap="round" pointerEvents="none" opacity={estimate ? 0.6 : 1} />
+      )}
       {naps.map((n) => {
         const a1 = ang(n.s), a2 = Math.max(ang(n.e ?? now ?? n.s), a1 + 3)
         // The tap target is at least ~20° (≈44 px) long even for a short nap.

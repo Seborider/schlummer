@@ -94,7 +94,9 @@ function Home() {
     lead = 'Wach seit'; count = dur(now - running.start_ms); sub = `seit ${wall(running.start)}`
   } else if (running) {
     lead = 'Schläft seit'; count = dur(now - running.start_ms); sub = `eingeschlafen um ${wall(running.start)}`
-    if (predictedBed) sub2 = `Schlafenszeit ca. ${clock(predictedBed.at)}`
+    if (p.napEnd) sub2 = p.napEnd - now < 60_000 ? 'Schläft schon länger als üblich'
+      : `${p.estimate ? 'Schätzung: ' : 'voraussichtlich '}bis ${clock(p.napEnd)} (noch ${dur(p.napEnd - now)})`
+    else if (predictedBed) sub2 = `Schlafenszeit ca. ${clock(predictedBed.at)}`
   } else if (p.state === 'night' && bed) {
     lead = 'Gute Nacht'; count = dur(now - bed.start_ms); sub = `im Bett seit ${wall(bed.start)}`
   } else if (!next) {
@@ -160,7 +162,7 @@ function Home() {
           night={night.map((e) => ({ id: e.id, s: e.start_ms, label: `Nachts wach um ${wall(e.start)}` }))}
           wake={{ id: wake?.id, at: wake?.start_ms ?? (isToday ? p.wakeAt ?? null : null), label: wake ? wall(wake.start) : isToday && p.wakeAt ? clock(p.wakeAt) : null, predicted: !wake }}
           bed={{ id: bed?.id, at: bed?.start_ms ?? predictedBed?.at ?? null, label: bed ? wall(bed.start) : predictedBed ? clock(predictedBed.at) : null, predicted: !bed }}
-          offer={offer} onEdit={edit} onEmpty={onEmpty} onPredicted={onPredicted}
+          napEnd={isToday && running?.category === 'NAP' ? p.napEnd ?? null : null} offer={offer} onEdit={edit} onEmpty={onEmpty} onPredicted={onPredicted}
         />
         <div className="arc-center" aria-live="polite">
           {chosenNap ? (
